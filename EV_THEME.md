@@ -10,7 +10,7 @@ Your Jarvis project with the **EV interface** from EV.html applied. No feature w
 - **APK build workflow:** now loads the Pages site of the repo it is built in (was hard-wired to another account).
 
 ## Not touched (on purpose)
-File names, CSS classes, JS functions/events, storage keys, Android package `com.growthos.jarvis`, backend routes, env var names (`KALKI_*`, `JARVIS_*`). Renaming them risks breaking things and does not change what you see.
+File names, CSS classes, JS functions/events, storage keys, Android package `com.evassistant.mobile`, backend routes, env var names (`KALKI_*`, `JARVIS_*`). Renaming them risks breaking things and does not change what you see.
 
 ## Point these at YOUR hosting
 These still point at the original author's deployment:

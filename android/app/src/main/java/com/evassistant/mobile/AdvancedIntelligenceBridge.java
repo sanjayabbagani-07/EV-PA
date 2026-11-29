@@ -1,9 +1,7 @@
-package com.growthos.jarvis;
+package com.evassistant.mobile;
 
-import android.Manifest;
 import android.app.Activity;
 import android.content.Intent;
-import android.content.pm.PackageManager;
 import android.media.projection.MediaProjectionManager;
 import android.provider.Settings;
 import android.webkit.JavascriptInterface;
@@ -22,12 +20,6 @@ public final class AdvancedIntelligenceBridge {
             MediaProjectionManager manager=(MediaProjectionManager)activity.getSystemService(Activity.MEDIA_PROJECTION_SERVICE);
             if(manager==null){ sink.emit("kalki-native-capability", "{\"execution\":\"screen capture unavailable\"}"); return; }
             activity.startActivityForResult(manager.createScreenCaptureIntent(), SCREEN_CAPTURE_REQUEST);
-        });
-    }
-    @JavascriptInterface public void requestCameraPermission() {
-        activity.runOnUiThread(() -> {
-            if(activity.checkSelfPermission(Manifest.permission.CAMERA)==PackageManager.PERMISSION_GRANTED) { sink.emit("kalki-native-capability", "{\"camera\":true}"); return; }
-            activity.requestPermissions(new String[]{Manifest.permission.CAMERA}, 1202);
         });
     }
     @JavascriptInterface public void chooseSourceFile() {

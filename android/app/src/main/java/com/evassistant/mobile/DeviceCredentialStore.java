@@ -1,4 +1,4 @@
-package com.growthos.jarvis;
+package com.evassistant.mobile;
 
 import android.content.Context;
 import android.content.SharedPreferences;

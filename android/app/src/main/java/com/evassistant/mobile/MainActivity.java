@@ -1,4 +1,4 @@
-package com.growthos.jarvis;
+package com.evassistant.mobile;
 
 import android.Manifest;
 import android.app.Activity;
@@ -70,7 +70,6 @@ public final class MainActivity extends Activity {
     private boolean isTrustedCurrentPage(){return webView!=null&&webView.getUrl()!=null&&isTrustedPage(Uri.parse(webView.getUrl()));}
     private int effectivePort(Uri uri){return uri.getPort()==-1?443:uri.getPort();}
     private boolean hasRecordAudioPermission(){return checkSelfPermission(Manifest.permission.RECORD_AUDIO)==PackageManager.PERMISSION_GRANTED;}
-    private boolean hasCameraPermission(){return checkSelfPermission(Manifest.permission.CAMERA)==PackageManager.PERMISSION_GRANTED;}
     private boolean hasNotificationPermission(){return Build.VERSION.SDK_INT<33||checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS)==PackageManager.PERMISSION_GRANTED;}
     private void requestWakePermissions(){ArrayList<String> p=new ArrayList<>();if(!hasRecordAudioPermission())p.add(Manifest.permission.RECORD_AUDIO);if(Build.VERSION.SDK_INT>=33&&!hasNotificationPermission())p.add(Manifest.permission.POST_NOTIFICATIONS);if(p.isEmpty())startWakeService();else requestPermissions(p.toArray(new String[0]),WAKE_REQUEST);}
     private void startWakeService(){if(!hasRecordAudioPermission())return;Intent i=new Intent(this,WakeWordService.class);if(Build.VERSION.SDK_INT>=26)startForegroundService(i);else startService(i);}
@@ -78,7 +77,6 @@ public final class MainActivity extends Activity {
     private final class NativeBridge{
         @JavascriptInterface public void enableWakeWord(){runOnUiThread(MainActivity.this::requestWakePermissions);}
         @JavascriptInterface public void requestScreenCapture(){advancedBridge.requestScreenCapture();}
-        @JavascriptInterface public void requestCameraPermission(){advancedBridge.requestCameraPermission();}
         @JavascriptInterface public void chooseSourceFile(){advancedBridge.chooseSourceFile();}
         @JavascriptInterface public void launchSafeIntent(String action){advancedBridge.launchSafeIntent(action);}
         @JavascriptInterface public void disableWakeWord(){runOnUiThread(MainActivity.this::stopWakeService);}
@@ -86,7 +84,7 @@ public final class MainActivity extends Activity {
         @JavascriptInterface public void refreshAndroidDeviceStatus(){if(!isTrustedCurrentPage())return;if(deviceControlClient!=null)deviceControlClient.refreshStatus();else dispatch("ev-android-device-status","{\"ok\":false,\"error\":true,\"message\":\"Android device pairing is unavailable. Check the HTTPS backend URL in the build configuration.\"}");}
         @JavascriptInterface public void disconnectAndroidDevice(){if(!isTrustedCurrentPage())return;if(deviceControlClient==null){dispatch("ev-android-device-status","{\"ok\":false,\"error\":true,\"message\":\"Android device pairing is unavailable. Check the HTTPS backend URL in the build configuration.\"}");return;}runOnUiThread(()->new AlertDialog.Builder(MainActivity.this).setTitle("Disconnect EV device").setMessage("Revoke this phone's EV device credential?").setNegativeButton("Cancel",(dialog,which)->dispatch("ev-android-device-status","{\"ok\":false,\"message\":\"Disconnect cancelled; this phone remains paired.\"}")).setPositiveButton("Disconnect",(dialog,which)->deviceControlClient.disconnect()).show());}
         @JavascriptInterface public void openAccessibilitySettings(){if(!isTrustedCurrentPage())return;runOnUiThread(()->{Toast.makeText(MainActivity.this,"In Accessibility settings, choose EV user-authorized app control and enable it manually.",Toast.LENGTH_LONG).show();startActivity(new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS));});}
-        @JavascriptInterface public String permissionStatus(){return "{\"microphone\":"+hasRecordAudioPermission()+",\"camera\":"+hasCameraPermission()+",\"notifications\":"+hasNotificationPermission()+"}";}
+        @JavascriptInterface public String permissionStatus(){return "{\"microphone\":"+hasRecordAudioPermission()+",\"notifications\":"+hasNotificationPermission()+"}";}
         @JavascriptInterface public void openWhatsApp(){runOnUiThread(()->{try{Intent i=getPackageManager().getLaunchIntentForPackage("com.whatsapp");if(i==null)i=getPackageManager().getLaunchIntentForPackage("com.whatsapp.w4b");if(i==null)throw new ActivityNotFoundException();startActivity(i);}catch(Exception e){Toast.makeText(MainActivity.this,"WhatsApp is not installed",Toast.LENGTH_SHORT).show();}});}
         @JavascriptInterface public void openCamera(){runOnUiThread(()->{try{startActivity(new Intent(android.provider.MediaStore.ACTION_IMAGE_CAPTURE));}catch(Exception e){Toast.makeText(MainActivity.this,"No camera app is available",Toast.LENGTH_SHORT).show();}});}
         @JavascriptInterface public void openNotificationSettings(){runOnUiThread(()->startActivity(new Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE,getPackageName())));}

@@ -6,11 +6,11 @@ val startUrl = providers.gradleProperty("JARVIS_START_URL")
     .orElse("https://vamshi-vfx.github.io/jarvis-mobile-edition/frontend/")
 
 android {
-    namespace = "com.growthos.jarvis"
+    namespace = "com.evassistant.mobile"
     compileSdk = 35
 
     defaultConfig {
-        applicationId = "com.growthos.jarvis"
+        applicationId = "com.evassistant.mobile"
         minSdk = 26
         targetSdk = 35
         versionCode = 5

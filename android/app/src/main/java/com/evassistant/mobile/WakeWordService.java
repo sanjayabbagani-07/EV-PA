@@ -1,4 +1,4 @@
-package com.growthos.jarvis;
+package com.evassistant.mobile;
 
 import android.app.Notification;
 import android.app.NotificationChannel;
@@ -30,9 +30,9 @@ import java.util.regex.Pattern;
  * This is not a bundled hotword model and availability depends on the device language pack.
  */
 public final class WakeWordService extends Service {
-    public static final String ACTION_COMMAND = "com.growthos.jarvis.WAKE_COMMAND";
+    public static final String ACTION_COMMAND = "com.evassistant.mobile.WAKE_COMMAND";
     public static final String EXTRA_COMMAND = "command";
-    public static final String ACTION_STOP = "com.growthos.jarvis.STOP_WAKE";
+    public static final String ACTION_STOP = "com.evassistant.mobile.STOP_WAKE";
     private static final String CHANNEL = "jarvis_wake_word";
     private static final int NOTIFICATION_ID = 812;
     private static final long RESTART_DELAY_MS = 55L;

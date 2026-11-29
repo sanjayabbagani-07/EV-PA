@@ -1,4 +1,4 @@
-package com.growthos.jarvis;
+package com.evassistant.mobile;
 
 import android.accessibilityservice.AccessibilityService;
 import android.accessibilityservice.AccessibilityServiceInfo;

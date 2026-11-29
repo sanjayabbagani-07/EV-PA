@@ -8,11 +8,11 @@ val backendUrl = providers.gradleProperty("JARVIS_BACKEND_URL")
     .orElse("https://ev-pa-backend.onrender.com")
 
 android {
-    namespace = "com.growthos.jarvis"
+    namespace = "com.evassistant.mobile"
     compileSdk = 35
 
     defaultConfig {
-        applicationId = "com.growthos.jarvis"
+        applicationId = "com.evassistant.mobile"
         minSdk = 26
         targetSdk = 35
         versionCode = 5

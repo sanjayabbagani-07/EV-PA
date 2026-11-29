@@ -1,6 +1,6 @@
 # EV Android shell
 
-Thin, secure Android WebView wrapper around the deployed `frontend/`. Package ID remains `com.growthos.jarvis`; no backend credentials, API keys, or bundled secrets are embedded. The build-time URL must be HTTPS and defaults to the GitHub Pages frontend.
+Thin, secure Android WebView wrapper around the deployed `frontend/`. Package ID is `com.evassistant.mobile`; no backend credentials, API keys, or bundled secrets are embedded. The build-time URL must be HTTPS and defaults to the GitHub Pages frontend.
 
 ## Android pairing and app control (Phases 1–3)
 - The existing Android app pairs from **Settings → Android companion** in the EV frontend. The owner signs in with `EV_OWNER_PASSPHRASE`, creates a one-time code, then pastes it into the pairing field and selects **Pair this phone**.
