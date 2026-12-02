@@ -184,9 +184,9 @@ final class AndroidCommandExecutor {
         try {
             URI parsed = new URI(value.trim());
             String scheme = parsed.getScheme();
-            if (scheme == null || (!scheme.equalsIgnoreCase("http") && !scheme.equalsIgnoreCase("https")) ||
+            if (scheme == null || !scheme.equalsIgnoreCase("https") ||
                     parsed.getHost() == null || parsed.getUserInfo() != null) {
-                return failure("UNSUPPORTED_URL", "Only valid HTTP and HTTPS URLs without embedded credentials are supported.");
+                return failure("UNSUPPORTED_URL", "Only valid HTTPS URLs without embedded credentials are supported.");
             }
             Uri uri = Uri.parse(parsed.toASCIIString());
             Intent intent = new Intent(Intent.ACTION_VIEW, uri);

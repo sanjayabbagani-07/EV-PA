@@ -6,6 +6,7 @@ import android.app.NotificationManager;
 import android.app.PendingIntent;
 import android.app.Service;
 import android.content.Intent;
+import android.graphics.BitmapFactory;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
@@ -151,6 +152,7 @@ public final class WakeWordService extends Service {
         PendingIntent pi = PendingIntent.getService(this, 1, stop, PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
         return new Notification.Builder(this, CHANNEL).setSmallIcon(R.drawable.ev_notification)
                 .setContentTitle("EV wake word active")
+                .setLargeIcon(BitmapFactory.decodeResource(getResources(), R.drawable.ev_logo))
                 .setContentText("Listening in foreground · say “Hey EV”")
                 .setOngoing(true).setCategory(Notification.CATEGORY_SERVICE)
                 .addAction(new Notification.Action.Builder(null, "Stop EV", pi).build()).build();

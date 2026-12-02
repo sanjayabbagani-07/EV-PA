@@ -9,17 +9,13 @@
             <action android:name="android.intent.action.VIEW" />
             <data android:scheme="https" />
         </intent>
-        <intent>
-            <action android:name="android.intent.action.VIEW" />
-            <data android:scheme="http" />
-        </intent>
     </queries>
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE" />
-    <application android:allowBackup="false" android:icon="@drawable/ev_logo" android:roundIcon="@drawable/ev_logo" android:label="EV" android:usesCleartextTraffic="false" android:theme="@style/Theme.EV">
+    <application android:allowBackup="false" android:icon="@mipmap/ev_launcher" android:roundIcon="@mipmap/ev_launcher" android:label="EV" android:usesCleartextTraffic="false" android:theme="@style/Theme.EV">
         <service android:name=".WakeWordService" android:exported="false" android:foregroundServiceType="microphone" />
         <service
             android:name=".EVAccessibilityService"

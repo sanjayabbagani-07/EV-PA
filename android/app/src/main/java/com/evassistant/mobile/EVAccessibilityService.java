@@ -73,8 +73,8 @@ public final class EVAccessibilityService extends AccessibilityService {
         activeService = this;
         AccessibilityServiceInfo info = getServiceInfo();
         if (info != null) {
-            info.eventTypes = AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED | AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED;
-            info.feedbackType = AccessibilityServiceInfo.FEEDBACK_GENERIC;
+            info.eventTypes = 0;
+            info.feedbackType = 0;
             info.flags = 0;
             info.notificationTimeout = 100;
             setServiceInfo(info);

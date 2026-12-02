@@ -15,6 +15,7 @@ import android.view.Gravity;
 import android.view.View;
 import android.widget.Button;
 import android.widget.FrameLayout;
+import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 import android.widget.Toast;
@@ -71,10 +72,12 @@ public final class MainActivity extends Activity {
         String url=BuildConfig.EV_START_URL; if(!"https".equalsIgnoreCase(Uri.parse(url).getScheme())){showLoadStatus("EV frontend URL must use HTTPS.",false);return;} webView.loadUrl(url); handleIntent(getIntent()); }
     private View createLoadStatus(){
         LinearLayout panel=new LinearLayout(this);panel.setOrientation(LinearLayout.VERTICAL);panel.setGravity(Gravity.CENTER);panel.setPadding(32,32,32,32);panel.setBackgroundColor(0xff05060f);
+        ImageView logo=new ImageView(this);logo.setImageResource(R.drawable.ev_logo);logo.setContentDescription("EV");
         TextView title=new TextView(this);title.setText("EV");title.setTextColor(Color.WHITE);title.setTextSize(32);title.setTypeface(Typeface.DEFAULT,Typeface.BOLD);title.setGravity(Gravity.CENTER);
         loadMessage=new TextView(this);loadMessage.setTextColor(0xffc7d2ef);loadMessage.setTextSize(16);loadMessage.setGravity(Gravity.CENTER);loadMessage.setPadding(0,20,0,20);
         Button retry=new Button(this);retry.setText("Retry");retry.setOnClickListener(v->{showLoadStatus("Loading EV…",false);webView.loadUrl(BuildConfig.EV_START_URL);});
-        panel.addView(title,new LinearLayout.LayoutParams(-1,-2));panel.addView(loadMessage,new LinearLayout.LayoutParams(-1,-2));panel.addView(retry,new LinearLayout.LayoutParams(-2,-2));
+        int logoSize=Math.round(144*getResources().getDisplayMetrics().density);
+        panel.addView(logo,new LinearLayout.LayoutParams(logoSize,logoSize));panel.addView(title,new LinearLayout.LayoutParams(-1,-2));panel.addView(loadMessage,new LinearLayout.LayoutParams(-1,-2));panel.addView(retry,new LinearLayout.LayoutParams(-2,-2));
         return panel;
     }
     private void showLoadStatus(String message,boolean retryEnabled){if(loadMessage==null||loadStatus==null)return;loadMessage.setText(message);loadStatus.setVisibility(View.VISIBLE);View button=((LinearLayout)loadStatus).getChildAt(2);button.setVisibility(retryEnabled?View.VISIBLE:View.GONE);}
