@@ -69,12 +69,13 @@ export class AgentEngine {
     };
     await this.store.createTask(task);
     this.#event(task, 'task', 'Task created');
+    await this.store.saveTask(task);
     return task;
   }
 
   // Runs (or resumes) a task until it finishes, fails, or needs approval.
-  async run(taskId) {
-    const task = await this.store.getTask(taskId);
+  async run(taskId, userId) {
+    const task = await this.store.getTask(taskId, userId);
     if (!task) throw new AgentError('TASK_NOT_FOUND', 'Task not found.', { status: 404 });
     if (TERMINAL.has(task.status) || task.status === 'awaiting_approval') return task;
     if (this.#handles.has(task.id)) return task;
@@ -89,7 +90,7 @@ export class AgentEngine {
       throw new AgentError(claim.code, claim.code === 'APPROVAL_NOT_FOUND' ? 'Approval not found.' : 'This approval was already resolved.', { status: claim.code === 'APPROVAL_NOT_FOUND' ? 404 : 409 });
     }
     const approval = claim.approval;
-    const task = await this.store.getTask(approval.taskId);
+    const task = await this.store.getTask(approval.taskId, userId);
     const head = task?._internal?.queue?.[0];
     if (!task || task.status !== 'awaiting_approval' || task.pendingApprovalId !== approval.id || !head) {
       throw new AgentError('TASK_NOT_AWAITING', 'That task is no longer waiting for approval.', { status: 409 });
@@ -109,16 +110,16 @@ export class AgentEngine {
     task.status = 'running';
     task.progress = { ...task.progress, phase: 'resuming' };
     await this.store.saveTask(task);
-    return { task, resume: () => this.run(task.id) };
+    return { task, resume: () => this.run(task.id, userId) };
   }
 
   async cancel(taskId, userId) {
-    const task = await this.store.getTask(taskId);
+    const task = await this.store.getTask(taskId, userId);
     if (!task || task.userId !== userId) throw new AgentError('TASK_NOT_FOUND', 'Task not found.', { status: 404 });
     if (TERMINAL.has(task.status)) return task;
     const h = this.#handles.get(taskId);
     if (h) { h.cancelled = true; h.abort.abort(new AgentError('CANCELLED', 'The task was cancelled.')); }
-    await this.store.expireApprovalsForTask(taskId, 'cancelled');
+    await this.store.expireApprovalsForTask(taskId, 'cancelled', userId);
     await this.#finish(task, 'cancelled', { result: { text: 'Task cancelled.' } });
     return task;
   }
@@ -127,7 +128,7 @@ export class AgentEngine {
   async view(task) {
     const { _internal, ...pub } = task;
     if (task.status === 'awaiting_approval' && task.pendingApprovalId) {
-      const a = await this.store.getApproval(task.pendingApprovalId);
+      const a = await this.store.getApproval(task.pendingApprovalId, task.userId);
       if (a) pub.pendingApproval = { id: a.id, tool: a.tool, summary: a.summary, category: a.category, reason: a.reason, args: a.argsPreview, expiresAt: iso(a.expiresAt) };
     }
     return pub;
@@ -356,7 +357,7 @@ export class AgentEngine {
     };
     task._internal = null; // free the model transcript
     this.#event(task, 'task', `Task ${status}`);
-    await this.store.expireApprovalsForTask(task.id, status === 'cancelled' ? 'cancelled' : 'expired');
+    await this.store.expireApprovalsForTask(task.id, status === 'cancelled' ? 'cancelled' : 'expired', task.userId);
     await this.store.saveTask(task);
     return task;
   }

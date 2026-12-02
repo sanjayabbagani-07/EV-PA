@@ -40,10 +40,10 @@ public final class WakeWordService extends Service {
     private static final long DUPLICATE_CALLBACK_WINDOW_MS = 650L;
     private static final String ACK = "చెప్పండి Boss";
     private static final Pattern WAKE = Pattern.compile(
-            "^(?:hey|hai|hi)\\s+(?:eevee|evie|eve|ev|e\\s+v|kalki|kalkee|kalky|jarvis|jaarvis|jarv(?:i|e)s|jervis)\\b[,:;.!?\\s]*(.*)$",
+            "^hey\\s+(?:ev|e\\s+v)\\b[,:;.!?\\s]*(.*)$",
             Pattern.CASE_INSENSITIVE | Pattern.UNICODE_CASE);
     private static final Pattern STOP = Pattern.compile(
-            "^(?:stop|స్టాప్)\\s+(?:ev|eve|kalki|కల్కి|jarvis|జార్విస్)\\b.*$",
+            "^stop\\s+ev\\b.*$",
             Pattern.CASE_INSENSITIVE | Pattern.UNICODE_CASE);
 
     private enum Mode { WAKE, COMMAND }
@@ -71,7 +71,7 @@ public final class WakeWordService extends Service {
                 int result = tts.setLanguage(new Locale("te", "IN"));
                 if (result == TextToSpeech.LANG_MISSING_DATA || result == TextToSpeech.LANG_NOT_SUPPORTED)
                     tts.setLanguage(new Locale("en", "IN"));
-                if (pendingSpeech != null) { tts.speak(pendingSpeech, TextToSpeech.QUEUE_FLUSH, null, "kalki-ack"); pendingSpeech = null; }
+                if (pendingSpeech != null) { tts.speak(pendingSpeech, TextToSpeech.QUEUE_FLUSH, null, "ev-wake-ack"); pendingSpeech = null; }
             }
         });
         if (!SpeechRecognizer.isRecognitionAvailable(this)) return;
@@ -138,18 +138,18 @@ public final class WakeWordService extends Service {
         if (command != null && !command.isEmpty()) { if (isStop(command)) stopWithSpeech(); else emit(command); }
         else mode = Mode.COMMAND;
     }
-    private boolean isStop(String value) { return STOP.matcher(value.trim()).matches() || value.trim().equalsIgnoreCase("stop kalki")||value.trim().equalsIgnoreCase("stop ev"); }
+    private boolean isStop(String value) { return STOP.matcher(value.trim()).matches(); }
     private void emit(String command) {
         if (command == null || command.trim().isEmpty()) return;
         mode = Mode.WAKE; sendBroadcast(new Intent(ACTION_COMMAND).setPackage(getPackageName()).putExtra(EXTRA_COMMAND, command.trim()));
     }
-    private void speak(String value) { if (ttsReady && tts != null) tts.speak(value, TextToSpeech.QUEUE_FLUSH, null, "kalki-ack"); else pendingSpeech = value; }
+    private void speak(String value) { if (ttsReady && tts != null) tts.speak(value, TextToSpeech.QUEUE_FLUSH, null, "ev-wake-ack"); else pendingSpeech = value; }
     private void stopWithSpeech() { speak("ఆపుతున్నాను Boss"); stopping = true; handler.removeCallbacksAndMessages(null); stopSelf(); }
 
     private Notification notification() {
         Intent stop = new Intent(this, WakeWordService.class).setAction(ACTION_STOP);
         PendingIntent pi = PendingIntent.getService(this, 1, stop, PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
-        return new Notification.Builder(this, CHANNEL).setSmallIcon(R.drawable.kalki_logo)
+        return new Notification.Builder(this, CHANNEL).setSmallIcon(R.drawable.ev_notification)
                 .setContentTitle("EV wake word active")
                 .setContentText("Listening in foreground · say “Hey EV”")
                 .setOngoing(true).setCategory(Notification.CATEGORY_SERVICE)

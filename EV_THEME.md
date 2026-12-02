@@ -1,24 +1,22 @@
 # EV theme: what changed
 
-Your Jarvis project with the **EV interface** from EV.html applied. No feature was removed.
+The project now presents the **EV interface**. No feature was removed.
 
 ## Changed
 - **Look:** new `frontend/ev-theme.css` + `frontend/ev-theme.js` (loaded last, so they sit on top of the old styles). Red/blue HUD, Orbitron + Rajdhani fonts, web background, scanlines, spider reactor on the home screen that reacts to listening / processing / speaking, boot sequence (once per session, tap to skip), header clock.
 - **Colours:** every purple / mint / cyan in the app, settings, connectors, admin, website and effects CSS was recoloured to EV red and blue (hue shift only).
 - **Name:** visible text KALKI / Kalki / Jarvis -> **EV**. Logo -> EV spider (app, website, Android icon).
-- **Android:** app name "EV", new icon, notification text, wake phrase **"Hey EV"** added. "Hey KALKI" and "Hey Jarvis" still work. Telugu replies unchanged.
-- **APK build workflow:** now loads the Pages site of the repo it is built in (was hard-wired to another account).
+- **Android:** app name "EV", original vector icon, notification icon, and "Hey EV"/"Stop EV" voice commands.
+- **AI chat:** replies use the EV backend; the obsolete client-side Gemini API-key panel is removed. Existing browser storage is left untouched.
+- **Android app:** its verified startup URL is `https://ev-pa-frontend.vercel.app/`; Android build settings now use EV names.
 
-## Not touched (on purpose)
-File names, CSS classes, JS functions/events, storage keys, Android package `com.evassistant.mobile`, backend routes, env var names (`KALKI_*`, `JARVIS_*`). Renaming them risks breaking things and does not change what you see.
+## Compatibility names retained
+Legacy file names, CSS classes, and storage keys remain where they are needed for existing data and styles. Android now exposes `EVNative` and `EVAdvanced` bridges with EV event names. The Android package remains `com.evassistant.mobile`; backend routes are unchanged. Android URL build settings use `EV_START_URL` and `EV_BACKEND_URL`.
 
 ## Point these at YOUR hosting
-These still point at the original author's deployment:
-- `https://jarvis-mobile-edition-alpha.vercel.app` (`/api/health`, `/api/command`, `/api/interaction/analyze`) in `frontend/script.js`
-- Android default start URL in `android/app/build.gradle.kts` (the GitHub workflow already overrides it)
-Until you deploy your own backend (see DEPLOYMENT.md, `render.yaml`) and change the first one, commands and tools run on that other backend.
+The assistant, Android wrapper, admin dashboard, and connector status page use the canonical EV backend at `https://ev-pa-backend.onrender.com`. Personal memory and agent records require the configured PostgreSQL `DATABASE_URL`; the API reports when durable storage is unavailable.
 
 ## Known leftovers
 - The "Visual effects" lab (`frontend/effects`) keeps its own colours inside its compiled bundle.
-- `desktop-agent/` text still says KALKI.
+- Legacy CSS and class names remain only where necessary for existing frontend compatibility; they do not determine the visible EV identity.
 - Fonts load from Google Fonts, so they need internet (system fonts are the fallback).

@@ -1,11 +1,10 @@
-// In-memory task / approval / memory store. Everything is async so a durable backend
-// (Cloudflare KV/D1/Durable Objects, Redis, Postgres) can replace it without engine changes.
-// NOTE: state is lost on restart (Render free plan sleeps). Swap this adapter before relying on history.
-const DAY = 24 * 60 * 60 * 1000;
+import { looksSensitive } from './redact.mjs';
+
+// In-memory adapter for tests and explicitly temporary deployments; all state is lost on restart.
 const DEVICE_ONLINE_MS = 90_000;
-const TERMINAL = new Set(['completed', 'failed', 'cancelled', 'timed_out']);
 
 export class InMemoryStore {
+  durable = false;
   #tasks = new Map();
   #approvals = new Map();
   #memories = new Map();
@@ -13,32 +12,73 @@ export class InMemoryStore {
   #devices = new Map();
   #deviceCommands = new Map();
   #deviceCommandWaiters = new Map();
-  constructor({ now = () => Date.now(), maxTasksPerUser = 100, maxMemoriesPerUser = 100, finishedTtlMs = DAY } = {}) {
+  #conversations = new Map();
+  constructor({ now = () => Date.now(), maxMemoriesPerUser = 100 } = {}) {
     this.now = now;
-    this.maxTasksPerUser = maxTasksPerUser;
     this.maxMemoriesPerUser = maxMemoriesPerUser;
-    this.finishedTtlMs = finishedTtlMs;
   }
 
   async createTask(task) {
     await this.sweep();
     this.#tasks.set(task.id, task);
-    const mine = [...this.#tasks.values()].filter((t) => t.userId === task.userId).sort((a, b) => a.createdAt.localeCompare(b.createdAt));
-    let excess = mine.length - this.maxTasksPerUser;
-    for (const t of mine) {
-      if (excess <= 0) break;
-      if (TERMINAL.has(t.status)) { this.#tasks.delete(t.id); excess -= 1; }
-    }
     return task;
   }
-  async getTask(id) { return this.#tasks.get(id) ?? null; }
+  async getTask(id, ownerId) {
+    const task = this.#tasks.get(id);
+    return task && (ownerId === undefined || task.userId === ownerId) ? task : null;
+  }
   async saveTask(task) { task.updatedAt = new Date(this.now()).toISOString(); this.#tasks.set(task.id, task); return task; }
   async listTasks(userId, limit = 30) {
     return [...this.#tasks.values()].filter((t) => t.userId === userId).sort((a, b) => b.createdAt.localeCompare(a.createdAt)).slice(0, limit);
   }
 
+  async createConversation(ownerId, id, title = 'New conversation') {
+    const key = `${ownerId}:${id}`;
+    if (!this.#conversations.has(key)) {
+      const now = new Date(this.now()).toISOString();
+      this.#conversations.set(key, { id, title, createdAt: now, updatedAt: now, archivedAt: null, messages: [] });
+    }
+    return this.getConversation(ownerId, id);
+  }
+  async listConversations(ownerId, limit = 50) {
+    return [...this.#conversations.entries()]
+      .filter(([key]) => key.startsWith(`${ownerId}:`))
+      .map(([, conversation]) => ({
+        id: conversation.id, title: conversation.title, createdAt: conversation.createdAt,
+        updatedAt: conversation.updatedAt, archivedAt: conversation.archivedAt,
+        messageCount: conversation.messages.length,
+      }))
+      .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
+      .slice(0, limit);
+  }
+  async getConversation(ownerId, id) {
+    const conversation = this.#conversations.get(`${ownerId}:${id}`);
+    return conversation ? structuredClone(conversation) : null;
+  }
+  async appendConversationMessage(ownerId, conversationId, { id, role, text }) {
+    const conversation = this.#conversations.get(`${ownerId}:${conversationId}`);
+    if (!conversation || conversation.archivedAt) return null;
+    if (!conversation.messages.some((message) => message.id === id)) {
+      conversation.messages.push({ id, role, text, createdAt: new Date(this.now()).toISOString() });
+      conversation.updatedAt = new Date(this.now()).toISOString();
+    }
+    return this.getConversation(ownerId, conversationId);
+  }
+  async archiveConversation(ownerId, id) {
+    const conversation = this.#conversations.get(`${ownerId}:${id}`);
+    if (!conversation) return false;
+    conversation.archivedAt ??= new Date(this.now()).toISOString();
+    return true;
+  }
+  async deleteConversation(ownerId, id) {
+    return this.#conversations.delete(`${ownerId}:${id}`);
+  }
+
   async createApproval(approval) { this.#approvals.set(approval.id, approval); return approval; }
-  async getApproval(id) { return this.#approvals.get(id) ?? null; }
+  async getApproval(id, ownerId) {
+    const approval = this.#approvals.get(id);
+    return approval && (ownerId === undefined || approval.userId === ownerId) ? approval : null;
+  }
   async saveApproval(approval) { this.#approvals.set(approval.id, approval); return approval; }
   // Atomic compare-and-set: one decision per approval, only by its owner, only before expiry.
   async claimApproval(id, userId, decision, now = this.now()) {
@@ -50,13 +90,17 @@ export class InMemoryStore {
     a.status = decision === 'approve' ? 'approved' : 'rejected';
     return { ok: true, approval: a };
   }
-  async expireApprovalsForTask(taskId, status = 'expired') {
+  async expireApprovalsForTask(taskId, status = 'expired', ownerId) {
     for (const a of this.#approvals.values()) {
-      if (a.taskId === taskId && a.status === 'pending') { a.status = status; a.decidedAt = new Date(this.now()).toISOString(); }
+      if (a.taskId === taskId && (ownerId === undefined || a.userId === ownerId) && a.status === 'pending') {
+        a.status = status;
+        a.decidedAt = new Date(this.now()).toISOString();
+      }
     }
   }
 
   async addMemory(userId, text) {
+    if (looksSensitive(text)) return null;
     const list = this.#memories.get(userId) ?? [];
     if (list.length >= this.maxMemoriesPerUser) return null;
     const mem = { id: crypto.randomUUID(), text, createdAt: new Date(this.now()).toISOString() };
@@ -71,6 +115,14 @@ export class InMemoryStore {
     const next = list.filter((m) => m.id !== id);
     this.#memories.set(userId, next);
     return next.length !== list.length;
+  }
+  async updateMemory(userId, id, text) {
+    if (looksSensitive(text)) return false;
+    const memory = (this.#memories.get(userId) ?? []).find((item) => item.id === id);
+    if (!memory) return false;
+    memory.text = text;
+    memory.updatedAt = new Date(this.now()).toISOString();
+    return true;
   }
 
   async createPairing(pairing) {
@@ -233,12 +285,8 @@ export class InMemoryStore {
   }
 
   async sweep() {
-    const cutoff = this.now() - this.finishedTtlMs;
-    for (const [id, t] of this.#tasks) {
-      if (TERMINAL.has(t.status) && Date.parse(t.finishedAt || t.updatedAt) < cutoff) this.#tasks.delete(id);
-    }
-    for (const [id, a] of this.#approvals) {
-      if (a.status !== 'pending' && Date.parse(a.decidedAt || a.createdAt) < cutoff) this.#approvals.delete(id);
+    for (const [id, pairing] of this.#pairings) {
+      if (pairing.status !== 'pending' || pairing.expiresAt <= this.now()) this.#pairings.delete(id);
     }
   }
 }

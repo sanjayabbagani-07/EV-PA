@@ -118,6 +118,9 @@ export const saveMemory = {
   summarize: ({ text }) => `Remember: "${text}"`,
   assess: ({ text }) => (looksSensitive(text) ? { decision: 'deny', category: 'sensitive_data', reason: 'EV will not store passwords, keys, card numbers or similar secrets.' } : { decision: 'allow' }),
   async run({ text }, ctx) {
+    if (ctx.store.durable !== true) {
+      return { ok: false, error: { code: 'STORAGE_NOT_DURABLE', message: 'Persistent memory is unavailable until PostgreSQL storage is configured. Nothing was saved.' } };
+    }
     const mem = await ctx.store.addMemory(ctx.userId, text);
     if (!mem) return { ok: false, error: { code: 'MEMORY_FULL', message: 'Memory is full. Delete something first.' } };
     const stored = await ctx.store.hasMemory(ctx.userId, mem.id);

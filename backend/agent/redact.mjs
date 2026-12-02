@@ -10,8 +10,8 @@ const SECRET_PATTERNS = [
   [/\bv1\.[0-9A-Za-z_-]{16,}\.[0-9A-Za-z_-]{16,}/g, '[redacted-token]'],
 ];
 const NUMBER_PATTERN = [/\b(?:\d[ -]?){13,19}\b/g, '[redacted-number]'];
-const SENSITIVE_WORDS = /\b(password|passcode|passwd|otp|one[- ]time (?:code|password)|cvv|cvc|secret|api[_ -]?key|private key|seed phrase|ssn|social security)\b/i;
-const SENSITIVE_KEYS = /^(password|passcode|passwd|token|secret|authorization|api[_-]?key|apikey|cookie|otp|cvv|cvc)$/i;
+const SENSITIVE_WORDS = /\b(password|passcode|passwd|pin|otp|one[- ]time (?:code|password)|(?:verification|security|authentication|2fa)\s+code|cvv|cvc|secret|api[_ -]?key|private key|seed phrase|ssn|social security)\b/i;
+const SENSITIVE_KEYS = /^(password|passcode|passwd|pin|token|secret|authorization|api[_-]?key|apikey|cookie|otp|cvv|cvc)$/i;
 
 export function redact(text, { numbers = false } = {}) {
   let out = String(text ?? '');
@@ -38,4 +38,11 @@ export function looksSensitive(text) {
   if (SENSITIVE_WORDS.test(s)) return true;
   if (redact(s, { numbers: true }) !== s) return true;
   return false;
+}
+
+export function safeMemoryTexts(memories) {
+  if (!Array.isArray(memories)) return [];
+  return memories
+    .filter((memory) => memory && typeof memory.text === 'string' && !looksSensitive(memory.text))
+    .map((memory) => memory.text);
 }

@@ -7,13 +7,13 @@ import {
   ShieldCheck, Sparkles, WandSparkles, X, Zap
 } from 'lucide-react';
 import './styles.css';
-import logoAsset from './assets/kalki-logo.jpg';
+import logoAsset from '../../frontend/ev-icon.png';
 
-const APP = '/jarvis-mobile-edition/frontend/';
+const APP = 'https://ev-pa-frontend.vercel.app/';
 const LOGO = logoAsset;
 
 const capabilities = [
-  { icon: MessageCircle, number: '01', title: 'A useful place to think', copy: 'Chat in one focused workspace. AI replies require your own Gemini API key in the app; conversations are not presented as a synced or persistent memory service.', status: 'APP PREVIEW', tone: 'blue', href: APP },
+  { icon: MessageCircle, number: '01', title: 'A useful place to think', copy: 'Chat in one focused workspace. Conversations stay on your device; owner-approved personal memory is available only when secure backend storage is configured.', status: 'EV ASSISTANT', tone: 'blue', href: APP },
   { icon: AudioLines, number: '02', title: 'Voice, when you choose', copy: 'Foreground voice controls and spoken previews are available in the app. Wake-word listening is foreground-only and depends on browser/device support.', status: 'FOREGROUND ONLY', tone: 'gold', href: APP },
   { icon: Zap, number: '03', title: 'Small tools. Quick starts.', copy: 'Explore everyday prompts such as time, dice, a joke, a password draft, and opening Google or YouTube. A tap prepares a command; it never acts by itself.', status: 'IN APP', tone: 'cyan', href: APP },
   { icon: WandSparkles, number: '04', title: 'Creator ideas, shaped', copy: 'The creator workspace prepares a brief, script outline, metadata and asset ideas. It does not render a video or upload / publish content.', status: 'PLANNING PREVIEW', tone: 'violet', href: APP },
@@ -22,7 +22,7 @@ const capabilities = [
 ];
 
 const statusItems = [
-  ['Product', 'Private beta'], ['AI chat', 'Bring a Gemini API key'], ['Voice', 'Foreground controls'], ['Connectors', 'Not yet connected'], ['Billing', 'Not configured'],
+  ['Product', 'Private beta'], ['AI chat', 'EV backend'], ['Voice', 'Foreground controls'], ['Connectors', 'Require provider setup'], ['Billing', 'Not configured'],
 ];
 
 function Reveal({ children, className = '', delay = 0, once = true }) {
@@ -178,7 +178,7 @@ function FAQ() {
 }
 
 function Footer() {
-  return <footer className="footer"><div className="shell footer-top"><a className="brand footer-brand" href="#top"><img src={LOGO} alt="" /><span>EV<span className="brand-dot">.</span></span></a><p>Personal AI in progress.<br /><span>Designed around your control.</span></p><a className="footer-app" href={APP}>Open the EV app <ArrowUpRight size={15} /></a></div><div className="shell footer-bottom"><span>© 2026 EV · PERSONAL AI ASSISTANT</span><span>PRIVATE BETA · CAPABILITIES MAY CHANGE</span><div><a href="/jarvis-mobile-edition/about.html">About</a><a href="/jarvis-mobile-edition/security.html">Security</a><a href="https://github.com/vamshi-vfx/jarvis-mobile-edition" target="_blank" rel="noreferrer">GitHub <ArrowUpRight size={12} /></a></div></div></footer>;
+  return <footer className="footer"><div className="shell footer-top"><a className="brand footer-brand" href="#top"><img src={LOGO} alt="" /><span>EV<span className="brand-dot">.</span></span></a><p>Personal AI in progress.<br /><span>Designed around your control.</span></p><a className="footer-app" href={APP}>Open the EV app <ArrowUpRight size={15} /></a></div><div className="shell footer-bottom"><span>© 2026 EV · PERSONAL AI ASSISTANT</span><span>PRIVATE BETA · CAPABILITIES MAY CHANGE</span><div><a href="/about.html">About</a><a href="/security.html">Security</a><a href="https://github.com/sanjayabbagani-07/EV-PA" target="_blank" rel="noreferrer">GitHub <ArrowUpRight size={12} /></a></div></div></footer>;
 }
 
 function App() {

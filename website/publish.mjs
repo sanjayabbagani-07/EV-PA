@@ -8,11 +8,11 @@ const effectsDist = path.join(here, 'assistant-effects-dist');
 const repo = path.resolve(here, '..');
 const rootIndex = path.join(dist, 'index.html');
 const html = await readFile(rootIndex, 'utf8');
-if (!html.includes('/jarvis-mobile-edition/assets/kalki-site/')) {
-  throw new Error('Built site is missing the expected GitHub Pages asset base path.');
+if (!html.includes('/assets/ev-site/')) {
+  throw new Error('Built site is missing the EV product asset path.');
 }
 await copyFile(rootIndex, path.join(repo, 'index.html'));
-const outAssets = path.join(repo, 'assets', 'kalki-site');
+const outAssets = path.join(repo, 'assets', 'ev-site');
 await rm(outAssets, { recursive: true, force: true });
 await mkdir(path.dirname(outAssets), { recursive: true });
 await cp(path.join(dist, 'assets', 'kalki-site'), outAssets, { recursive: true });

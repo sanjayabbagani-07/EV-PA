@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { useReducedMotion } from 'framer-motion';
 
-const logoAsset = new URL('../1789578396977-559ec457.jpg', window.location.href).href;
+const logoAsset = new URL('../ev-icon.png', window.location.href).href;
 const imagePresets = [
   { id: 'pixels-organic', label: 'Organic pixels' },
   { id: 'pixels-mechanic', label: 'Mechanic pixels' },

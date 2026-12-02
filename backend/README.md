@@ -16,6 +16,8 @@ cp .env.example .env
 node server.js
 ```
 
+Agent and conversation records are durable only when `DATABASE_URL` points to PostgreSQL. Startup applies ordered, idempotent migrations from `agent/migrations/` and exposes the configured persistence status at `GET /api/agent/status`. Authenticated conversation routes are under `/api/agent/conversations`; local browser history remains available when the backend or database is offline. Without a database URL the explicitly temporary development store is in-memory, and personal-memory writes are refused rather than reported as durable.
+
 The WhatsApp provider is intentionally an adapter (`WPP_BRIDGE_URL`). It can be connected to an approved private WhatsApp bridge later without exposing session credentials in the public repository.
 
 ## EV WhatsApp bridge control plane (scaffold)

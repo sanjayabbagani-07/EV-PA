@@ -4,9 +4,11 @@
 import { AgentError } from './errors.mjs';
 import { signToken, verifyToken, bearerFrom, safeEqual, RateLimiter } from './auth.mjs';
 import { cleanLabel } from './prompt.mjs';
+import { looksSensitive } from './redact.mjs';
 
 const OWNER = 'owner';
 const DEVICE_ONLINE_MS = 90_000;
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const ok = (json, status = 200) => ({ status, json: { ok: true, ...json } });
 const err = (status, code, message) => ({ status, json: { ok: false, code, message } });
 const hex = (bytes) => [...new Uint8Array(bytes)].map((byte) => byte.toString(16).padStart(2, '0')).join('');
@@ -171,6 +173,53 @@ export function createAgentApi({ engine, store, registry, adapters, env = {}, wa
     if (!claims || claims.sub !== OWNER) return err(401, 'UNAUTHORIZED', 'Sign in to use the agent.');
     const userId = claims.sub;
 
+    if (a === 'conversations') {
+      if (seg.length === 1 && method === 'GET') {
+        return ok({
+          conversations: await store.listConversations(userId),
+          persistence: { durable: store.durable === true, type: store.durable === true ? 'postgresql' : 'in_memory' },
+        });
+      }
+      if (seg.length === 1 && method === 'POST') {
+        if (!hasOnlyKeys(body, ['id', 'title']) || (body.id !== undefined && (typeof body.id !== 'string' || !UUID.test(body.id))) ||
+            (body.title !== undefined && (typeof body.title !== 'string' || body.title.length > 120))) {
+          return err(400, 'INVALID_CONVERSATION', 'Provide a valid conversation id and title.');
+        }
+        const id = body.id || crypto.randomUUID();
+        const conversation = await store.createConversation(userId, id, cleanLabel(body.title || 'New conversation', 120) || 'New conversation');
+        return ok({
+          conversation,
+          persistence: { durable: store.durable === true, type: store.durable === true ? 'postgresql' : 'in_memory' },
+        }, 201);
+      }
+      if (seg.length === 2 && UUID.test(b) && method === 'GET') {
+        const conversation = await store.getConversation(userId, b);
+        return conversation ? ok({ conversation }) : err(404, 'CONVERSATION_NOT_FOUND', 'Conversation not found.');
+      }
+      if (seg.length === 3 && UUID.test(b) && c === 'messages' && method === 'POST') {
+        if (!hasOnlyKeys(body, ['id', 'role', 'text']) || typeof body.id !== 'string' || !UUID.test(body.id) ||
+            !['user', 'assistant'].includes(body.role) || typeof body.text !== 'string' ||
+            !body.text.trim() || body.text.length > 12_000) {
+          return err(400, 'INVALID_MESSAGE', 'Provide a valid message id, role, and text (up to 12,000 characters).');
+        }
+        const conversation = await store.appendConversationMessage(userId, b, {
+          id: body.id, role: body.role, text: body.text.trim(),
+        });
+        return conversation ? ok({ conversation }) : err(404, 'CONVERSATION_NOT_FOUND', 'Conversation not found or archived.');
+      }
+      if (seg.length === 3 && UUID.test(b) && c === 'archive' && method === 'POST') {
+        if (!hasOnlyKeys(body, [])) return err(400, 'INVALID_REQUEST', 'Archive does not accept arguments.');
+        return await store.archiveConversation(userId, b)
+          ? ok({ archived: true })
+          : err(404, 'CONVERSATION_NOT_FOUND', 'Conversation not found.');
+      }
+      if (seg.length === 2 && UUID.test(b) && method === 'DELETE') {
+        const deleted = await store.deleteConversation(userId, b);
+        return deleted ? ok({ deleted: true }) : err(404, 'CONVERSATION_NOT_FOUND', 'Conversation not found.');
+      }
+      return err(405, 'METHOD_NOT_ALLOWED', 'Unsupported conversation operation.');
+    }
+
     if (a === 'status' && seg.length === 1) {
       if (method !== 'GET') return err(405, 'METHOD_NOT_ALLOWED', 'Use GET.');
       const ownerDevices = await store.listDevices(userId);
@@ -188,7 +237,9 @@ export function createAgentApi({ engine, store, registry, adapters, env = {}, wa
         adapters: adapterStatus,
         tools: registry.list({ env: engine.toolEnv, userId }),
         limits: { maxSteps: engine.cfg.maxSteps, maxToolCalls: engine.cfg.maxToolCalls, approvalTtlMs: engine.cfg.approvalTtlMs },
-        persistence: { type: 'in_memory', durable: false, note: 'Tasks, approvals, memories, pairings, device credentials, and pending Android commands are lost when the backend restarts.' },
+        persistence: store.durable === true
+          ? { type: 'postgresql', durable: true }
+          : { type: 'in_memory', durable: false, note: 'Persistent memory and agent records are unavailable until DATABASE_URL is configured. In-memory records are lost when the backend restarts.' },
       });
     }
 
@@ -238,10 +289,10 @@ export function createAgentApi({ engine, store, registry, adapters, env = {}, wa
           context: { timeZone: validTimeZone(body?.context?.timeZone), voice: body?.context?.voice === true },
         });
         if (body?.wait === true) {
-          await engine.run(task.id);
-          return ok({ task: await engine.view(task) });
+          const completed = await engine.run(task.id, userId);
+          return ok({ task: await engine.view(completed) });
         }
-        waitUntil(engine.run(task.id));
+        waitUntil(engine.run(task.id, userId));
         return ok({ task: await engine.view(task) }, 202);
       }
       if (b && seg.length === 2 && method === 'GET') {
@@ -264,18 +315,30 @@ export function createAgentApi({ engine, store, registry, adapters, env = {}, wa
 
     if (a === 'memory') {
       if (seg.length === 1 && method === 'GET') {
-        return ok({ memories: (await store.listMemories(userId)).map(({ id, text, createdAt }) => ({ id, text, createdAt })) });
+        return ok({
+          memories: (await store.listMemories(userId)).map(({ id, text, createdAt, updatedAt }) => ({ id, text, createdAt, ...(updatedAt ? { updatedAt } : {}) })),
+          persistence: { durable: store.durable === true, type: store.durable === true ? 'postgresql' : 'in_memory' },
+        });
       }
       if (b === 'delete' && seg.length === 2 && method === 'POST') {
-        if (typeof body?.id !== 'string' || !body.id) return err(400, 'INVALID_REQUEST', 'Provide the memory id.');
+        if (!hasOnlyKeys(body, ['id']) || typeof body.id !== 'string' || !body.id) return err(400, 'INVALID_REQUEST', 'Provide the memory id.');
         return ok({ deleted: await store.deleteMemory(userId, body.id) });
+      }
+      if (b === 'update' && seg.length === 2 && method === 'POST') {
+        if (!hasOnlyKeys(body, ['id', 'text']) || typeof body.id !== 'string' || !body.id ||
+            typeof body.text !== 'string' || body.text.trim().length < 3 || body.text.length > 300) {
+          return err(400, 'INVALID_REQUEST', 'Provide a memory id and updated text between 3 and 300 characters.');
+        }
+        if (looksSensitive(body.text)) return err(400, 'SENSITIVE_MEMORY', 'EV will not store passwords, keys, card numbers or similar secrets.');
+        const updated = await store.updateMemory(userId, body.id, body.text.trim());
+        return updated ? ok({ updated: true }) : err(404, 'MEMORY_NOT_FOUND', 'Memory not found.');
       }
     }
     return err(404, 'NOT_FOUND', 'No such route.');
   }
 
   async function ownTask(id, userId) {
-    const task = await store.getTask(id);
+    const task = await store.getTask(id, userId);
     if (!task || task.userId !== userId) throw new AgentError('TASK_NOT_FOUND', 'Task not found.', { status: 404 });
     return task;
   }

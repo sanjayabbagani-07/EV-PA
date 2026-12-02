@@ -41,9 +41,11 @@ Part 1 includes current time, weather, Hacker News, optional Tavily web search, 
 
 The browser adapter reports `not_configured`. Android actions are available only through the authenticated device command channel and the registered `android.*` tools; they are not simulated when no paired device is connected.
 
-## Persistence limitation
+## Persistent storage
 
-Tasks, approvals, memories, pairing codes, device credentials, and pending Android commands use `InMemoryStore`. They are lost whenever the backend process restarts or sleeps; paired Android devices must pair again after a restart. No paid or durable database has been added.
+Production uses PostgreSQL when `DATABASE_URL` is configured. The backend applies ordered, idempotent schemas from `agent/migrations/` at startup under a transaction-scoped migration lock. Tasks, approvals, memories, one-time pairing codes, device credential hashes, pending Android commands, conversations, and messages are owner-scoped in the database; credential plaintext is never stored. Conversation messages are retained until the owner explicitly deletes the conversation. Configure the managed PostgreSQL connection URL as a private Render environment variable, then verify `/api/agent/status` reports `persistence.durable: true`.
+
+Without `DATABASE_URL`, the development/test `InMemoryStore` remains available, but its status reports `durable: false`; saved personal memories are refused instead of being presented as permanent. Production data never uses Render's temporary filesystem.
 
 ## Provider configuration
 

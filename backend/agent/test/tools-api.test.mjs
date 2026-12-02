@@ -77,12 +77,22 @@ test('web_search: unavailable without a key (never faked); uses the key server-s
 
 test('save_memory: really writes and verifies; refuses secrets; reports a full store', async () => {
   const h = toolsHarness(async () => {});
+  h.store.durable = true;
   const r = await h.run('save_memory', { text: 'I prefer green tea' });
   assert.deepEqual([r.ok, r.verified], [true, true]);
   assert.deepEqual((await h.store.listMemories('owner')).map((m) => m.text), ['I prefer green tea']);
   const small = toolsHarness(async () => {});
+  small.store.durable = true;
   small.store.maxMemoriesPerUser = 0;
   assert.equal((await small.run('save_memory', { text: 'anything at all' })).error.code, 'MEMORY_FULL');
+});
+
+test('save_memory refuses to claim persistence when durable storage is unavailable', async () => {
+  const h = toolsHarness(async () => {});
+  const result = await h.run('save_memory', { text: 'I prefer green tea' });
+  assert.equal(result.ok, false);
+  assert.equal(result.error.code, 'STORAGE_NOT_DURABLE');
+  assert.deepEqual(await h.store.listMemories('owner'), []);
 });
 
 // ---------- HTTP API ----------
@@ -189,6 +199,7 @@ test('api: request validation', async () => {
 test('api: approval flow end to end — reject saves nothing, approve saves and verifies, memory is listable/deletable', async () => {
   const saveCall = { calls: [{ name: 'save_memory', args: { text: 'I prefer green tea' } }] };
   const h = apiHarness([saveCall, { text: 'Not saved.' }, saveCall, { text: 'Saved.' }]);
+  h.rt.store.durable = true;
   const token = await h.login();
 
   const t1 = await h.call('POST', '/api/agent/tasks', { token, body: { text: 'remember I like green tea', wait: true } });
@@ -208,6 +219,85 @@ test('api: approval flow end to end — reject saves nothing, approve saves and 
   assert.deepEqual(mems.map((m) => m.text), ['I prefer green tea']);
   assert.equal((await h.call('POST', '/api/agent/memory/delete', { token, body: { id: mems[0].id } })).json.deleted, true);
   assert.equal((await h.call('GET', '/api/agent/memory', { token })).json.memories.length, 0);
+});
+
+test('memory API edits are owner-scoped and refuse sensitive values', async () => {
+  const h = apiHarness();
+  const token = await h.login();
+  const memory = await h.rt.store.addMemory('owner', 'I prefer green tea');
+  await h.rt.store.addMemory('someone-else', 'Private preference');
+
+  const updated = await h.call('POST', '/api/agent/memory/update', {
+    token, body: { id: memory.id, text: 'I prefer unsweetened green tea' },
+  });
+  assert.equal(updated.status, 200);
+  assert.equal((await h.call('GET', '/api/agent/memory', { token })).json.memories[0].text, 'I prefer unsweetened green tea');
+  assert.equal((await h.call('POST', '/api/agent/memory/update', {
+    token, body: { id: memory.id, text: 'My password is hunter2' },
+  })).json.code, 'SENSITIVE_MEMORY');
+  for (const text of ['My PIN is 1234', 'remember verification code 654321']) {
+    assert.equal((await h.call('POST', '/api/agent/memory/update', {
+      token, body: { id: memory.id, text },
+    })).json.code, 'SENSITIVE_MEMORY');
+  }
+  assert.equal((await h.call('POST', '/api/agent/memory/update', {
+    token, body: { id: 'missing', text: 'Updated preference' },
+  })).status, 404);
+  assert.deepEqual((await h.rt.store.listMemories('someone-else')).map((item) => item.text), ['Private preference']);
+});
+
+test('conversation API persists idempotently and isolates owners', async () => {
+  const h = apiHarness();
+  const token = await h.login();
+  const conversationId = 'c8f243cb-00d9-4da5-8a43-04b4bfe1582b';
+  const userMessageId = 'faaf324a-aa58-49bd-aabc-32196094df9b';
+  const assistantMessageId = 'd4713b66-af7a-4b9e-b9bc-23719fe45c64';
+  await h.rt.store.createConversation('someone-else', conversationId, 'Private');
+
+  const created = await h.call('POST', '/api/agent/conversations', {
+    token, body: { id: conversationId, title: 'EV conversation' },
+  });
+  assert.equal(created.status, 201);
+  assert.equal(created.json.persistence.durable, false);
+  assert.equal((await h.call('GET', `/api/agent/conversations/${conversationId}`, { token })).json.conversation.title, 'EV conversation');
+
+  const userMessage = { id: userMessageId, role: 'user', text: 'Hello EV' };
+  await h.call('POST', `/api/agent/conversations/${conversationId}/messages`, { token, body: userMessage });
+  await h.call('POST', `/api/agent/conversations/${conversationId}/messages`, { token, body: userMessage });
+  await h.call('POST', `/api/agent/conversations/${conversationId}/messages`, {
+    token, body: { id: assistantMessageId, role: 'assistant', text: 'Hello!' },
+  });
+  const restored = await h.call('GET', `/api/agent/conversations/${conversationId}`, { token });
+  assert.deepEqual(restored.json.conversation.messages.map((message) => message.text), ['Hello EV', 'Hello!']);
+
+  assert.equal((await h.call('GET', '/api/agent/conversations', { token })).json.conversations.length, 1);
+  const stranger = (await signToken({ sub: 'someone-else', scope: 'owner' }, SECRET, { now: h.clock.now() })).token;
+  assert.equal((await h.call('GET', `/api/agent/conversations/${conversationId}`, { token: stranger })).status, 401);
+  assert.equal((await h.call('POST', `/api/agent/conversations/${conversationId}/archive`, { token, body: {} })).json.archived, true);
+  assert.equal((await h.call('POST', `/api/agent/conversations/${conversationId}/messages`, {
+    token, body: { id: '765e8f01-6926-4d01-a02f-63c39fd5d6e0', role: 'user', text: 'No longer writable' },
+  })).status, 404);
+  assert.equal((await h.call('DELETE', `/api/agent/conversations/${conversationId}`, { token })).json.deleted, true);
+  assert.equal((await h.call('GET', `/api/agent/conversations/${conversationId}`, { token })).status, 404);
+});
+
+test('task reads and cancellation are limited to the authenticated owner', async () => {
+  const h = apiHarness();
+  const token = await h.login();
+  const taskId = '93e4eea0-c5e7-4e84-9d79-c020a108822e';
+  await h.rt.store.createTask({
+    id: taskId,
+    userId: 'someone-else',
+    status: 'running',
+    text: 'Private task',
+    createdAt: new Date(h.clock.now()).toISOString(),
+    updatedAt: new Date(h.clock.now()).toISOString(),
+    progress: { phase: 'running' },
+  });
+
+  assert.equal((await h.call('GET', `/api/agent/tasks/${taskId}`, { token })).status, 404);
+  assert.equal((await h.call('POST', `/api/agent/tasks/${taskId}/cancel`, { token })).status, 404);
+  assert.equal((await h.rt.store.getTask(taskId, 'someone-else')).status, 'running');
 });
 
 test('api: secrets are refused for memory and cancel works over HTTP', async () => {

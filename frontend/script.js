@@ -14,11 +14,6 @@ document.addEventListener("DOMContentLoaded", () => {
     const micButton = document.getElementById("mic-btn");
     const settingsToggle = document.getElementById("settings-toggle");
     const voiceSettings = document.getElementById("voice-settings");
-    const apiKeyInput = document.getElementById("gemini-api-key");
-    const apiKeyStatus = document.getElementById("gemini-key-status");
-    const apiKeySettings = document.getElementById("gemini-api-settings");
-    const saveApiKeyButton = document.getElementById("save-api-key");
-    const clearApiKeyButton = document.getElementById("clear-api-key");
     const ttsAutoRead = document.getElementById("tts-auto-read");
     const ttsStopButton = document.getElementById("tts-stop-button");
     const ttsStatus = document.getElementById("tts-status");
@@ -45,17 +40,38 @@ document.addEventListener("DOMContentLoaded", () => {
     const androidAgentRunButton = document.getElementById("android-agent-run");
     const androidAgentStatus = document.getElementById("android-agent-status");
     const androidAgentApproval = document.getElementById("android-agent-approval");
-    if (sendButton) sendButton.addEventListener("click", sendMessage);
-    const MEMORY_KEY = "ev_pa_chat_memory";
-    const ARCHIVE_KEY = "ev_conversation_archive_v1";
-        // Always start EV with a fresh conversation on app launch.
-    // Keep archived conversation summaries untouched.
-    try {
-        localStorage.removeItem(MEMORY_KEY);
-        localStorage.removeItem("jarvis_chat_memory");
-    } catch (error) {
-        console.warn("[EV fresh conversation]", error);
+    const personalMemoryStatus = document.getElementById("personal-memory-status");
+    const personalMemoryList = document.getElementById("personal-memory-list");
+    const conversationStorageStatus = document.getElementById("conversation-storage-status");
+    function setAndroidAccessibilityStatus(device) {
+        if (!androidAccessibilityStatus) return;
+        if (!device) {
+            androidAccessibilityStatus.textContent = "Accessibility status is not available until a paired phone reports in.";
+            androidAccessibilityStatus.classList.remove("is-saved", "is-error");
+            return;
+        }
+        androidAccessibilityStatus.textContent = device.accessibilityEnabled
+            ? "EV Accessibility Service is enabled on the paired phone."
+            : "EV Accessibility Service is disabled. App launch and URL opening remain available; UI interaction is unavailable.";
+        androidAccessibilityStatus.classList.toggle("is-saved", device.accessibilityEnabled === true);
+        androidAccessibilityStatus.classList.remove("is-error");
     }
+    if (sendButton) sendButton.addEventListener("click", sendMessage);
+    window.addEventListener("ev-native-command", (event) => {
+        const command = String(event.detail || "").trim();
+        if (!command || !messageInput || !sendButton) return;
+        messageInput.value = command;
+        sendButton.click();
+    });
+    const CONVERSATION_ID_KEY = "ev_current_conversation_id_v1";
+    const conversationStorage = window.EVConversationStorage.createStorage({
+        getItem: (key) => window.localStorage.getItem(key),
+        setItem: (key, value) => window.localStorage.setItem(key, value),
+        removeItem: (key) => window.localStorage.removeItem(key)
+    });
+    let conversationStorageBlocked = false;
+    let currentConversationId = null;
+    let conversationSyncQueue = Promise.resolve();
     const TTS_AUTO_READ_KEY = "kalki.tts.autoRead";
     const TTS_VOICE_KEY = "kalki.tts.voiceURI";
     const VOICE_INPUT_LANGUAGE_KEY = "kalki.voice.inputLanguage";
@@ -72,7 +88,6 @@ document.addEventListener("DOMContentLoaded", () => {
     let voiceTurnPending = false;
     let recognitionStarting = false;
     let voiceRestartTimer = null;
-    const API_KEY_STORAGE = "ev_api_key";
     // PUT YOUR REAL RENDER URL HERE (copy it from the top of your Render service page, no trailing slash).
     const EV_BACKEND_BASE = "https://ev-pa-backend.onrender.com";
     const BACKEND_HEALTH_URL = `${EV_BACKEND_BASE}/api/health`;
@@ -145,25 +160,227 @@ document.addEventListener("DOMContentLoaded", () => {
         return data;
     }
 
+    function showConversationPersistenceError(error) {
+        if (!conversationStorageStatus) return;
+        const detail = error?.message ? ` (${error.message})` : "";
+        conversationStorageStatus.textContent = `This conversation remains saved on this device, but EV could not sync it to the backend${detail}.`;
+        conversationStorageStatus.hidden = false;
+    }
+
+    function getCurrentConversationId() {
+        if (currentConversationId) return currentConversationId;
+        try {
+            const saved = localStorage.getItem(CONVERSATION_ID_KEY);
+            if (typeof saved === "string" && /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(saved)) {
+                currentConversationId = saved;
+                return saved;
+            }
+        } catch (error) {
+            conversationStorageBlocked = true;
+            console.warn("Unable to read the current EV conversation id:", error);
+        }
+        currentConversationId = crypto.randomUUID();
+        try {
+            localStorage.setItem(CONVERSATION_ID_KEY, currentConversationId);
+        } catch (error) {
+            conversationStorageBlocked = true;
+            console.warn("Unable to save the current EV conversation id:", error);
+        }
+        return currentConversationId;
+    }
+
+    async function ensureBackendConversation() {
+        const response = await androidAgentRequest("/conversations", {
+            method: "POST",
+            token: androidOwnerToken,
+            body: { id: getCurrentConversationId(), title: "EV conversation" }
+        });
+        if (!response.persistence?.durable && conversationStorageStatus) {
+            conversationStorageStatus.textContent = "EV is signed in, but backend storage is temporary. This conversation is saved on this device only until PostgreSQL is configured.";
+            conversationStorageStatus.hidden = false;
+        }
+        return response.conversation;
+    }
+
+    async function persistConversationMessage(entry) {
+        if (!androidOwnerToken || !entry?.id || !["user", "ai"].includes(entry.type) || entry.sender === "SYSTEM") return;
+        await ensureBackendConversation();
+        await androidAgentRequest(`/conversations/${encodeURIComponent(getCurrentConversationId())}/messages`, {
+            method: "POST",
+            token: androidOwnerToken,
+            body: {
+                id: entry.id,
+                role: entry.type === "user" ? "user" : "assistant",
+                text: entry.text
+            }
+        });
+    }
+
+    async function syncCurrentConversation() {
+        if (!androidOwnerToken) return;
+        await ensureBackendConversation();
+        const local = readMemory().filter((item) => item.type === "user" || (item.type === "ai" && item.sender !== "SYSTEM"));
+        for (const entry of local) await persistConversationMessage(entry);
+        const { conversation } = await androidAgentRequest(`/conversations/${encodeURIComponent(getCurrentConversationId())}`, {
+            token: androidOwnerToken
+        });
+        const current = readMemory();
+        const known = new Set(current.map((item) => item.id));
+        const restored = conversation.messages
+            .filter((message) => !known.has(message.id))
+            .map((message) => ({
+                id: message.id,
+                createdAt: message.createdAt,
+                sender: message.role === "user" ? "YOU" : "EV",
+                type: message.role === "user" ? "user" : "ai",
+                text: message.text
+            }));
+        if (!restored.length) return;
+        const merged = [...current, ...restored].sort((a, b) => Date.parse(a.createdAt) - Date.parse(b.createdAt));
+        if (saveMemory(merged)) {
+            for (const entry of restored) showMessage(entry.sender, entry.text, entry.type, false);
+        }
+    }
+
+    async function archiveBackendConversation(id) {
+        if (!androidOwnerToken) return;
+        await syncCurrentConversation();
+        await androidAgentRequest(`/conversations/${encodeURIComponent(id)}/archive`, {
+            method: "POST",
+            token: androidOwnerToken,
+            body: {}
+        });
+    }
+
+    function renderMainAgentTask(card, task) {
+        const status = card.querySelector(".agent-task-status");
+        const events = card.querySelector(".agent-task-events");
+        const approval = card.querySelector(".agent-task-approval");
+        const cancel = card.querySelector(".agent-task-cancel");
+        if (status) {
+            const detail = task.progress?.detail ? ` · ${task.progress.detail}` : "";
+            status.textContent = `EV task: ${task.progress?.phase || task.status}${detail}`;
+        }
+        if (events) {
+            events.replaceChildren();
+            for (const event of (task.events || []).slice(-5)) {
+                const line = document.createElement("p");
+                line.textContent = `${event.kind}: ${event.message}`;
+                events.appendChild(line);
+            }
+        }
+        if (cancel) cancel.hidden = ["completed", "failed", "cancelled", "timed_out"].includes(task.status);
+        if (approval) {
+            approval.replaceChildren();
+            if (task.status === "awaiting_approval" && task.pendingApproval) {
+                const prompt = document.createElement("p");
+                prompt.textContent = `${task.pendingApproval.summary}. ${task.pendingApproval.reason || "This action needs your approval."}`;
+                approval.appendChild(prompt);
+                for (const [decision, label] of [["approve", "Approve once"], ["reject", "Decline"]]) {
+                    const button = document.createElement("button");
+                    button.type = "button";
+                    button.className = decision === "approve" ? "api-key-save" : "api-key-clear";
+                    button.textContent = label;
+                    button.addEventListener("click", async () => {
+                        if (!androidOwnerToken || (decision === "approve" && !window.confirm("Allow this action to run once?"))) return;
+                        approval.querySelectorAll("button").forEach((item) => { item.disabled = true; });
+                        if (status) status.textContent = decision === "approve" ? "Running the approved action…" : "Declining the action…";
+                        try {
+                            await androidAgentRequest(`/approvals/${encodeURIComponent(task.pendingApproval.id)}`, {
+                                method: "POST",
+                                token: androidOwnerToken,
+                                body: { decision }
+                            });
+                        } catch (error) {
+                            if (status) status.textContent = error.message;
+                            approval.querySelectorAll("button").forEach((item) => { item.disabled = false; });
+                        }
+                    });
+                    approval.appendChild(button);
+                }
+            }
+        }
+    }
+
+    async function runMainAgentTask(text) {
+        if (!androidOwnerToken) throw new Error("Sign in with the EV owner passphrase in Settings before running agent tasks.");
+        messageInput.disabled = true;
+        sendButton.disabled = true;
+        const card = document.createElement("div");
+        card.className = "msg agent-task-card";
+        const title = document.createElement("strong");
+        title.textContent = "EV agent task";
+        const status = document.createElement("p");
+        status.className = "agent-task-status";
+        status.textContent = "Starting task…";
+        const events = document.createElement("div");
+        events.className = "agent-task-events";
+        const approval = document.createElement("div");
+        approval.className = "agent-task-approval";
+        const cancel = document.createElement("button");
+        cancel.type = "button";
+        cancel.className = "api-key-clear agent-task-cancel";
+        cancel.textContent = "Cancel task";
+        cancel.hidden = true;
+        let taskId = "";
+        cancel.addEventListener("click", async () => {
+            if (!taskId || !androidOwnerToken) return;
+            cancel.disabled = true;
+            try {
+                await androidAgentRequest(`/tasks/${encodeURIComponent(taskId)}/cancel`, {
+                    method: "POST",
+                    token: androidOwnerToken
+                });
+                status.textContent = "Cancellation requested.";
+            } catch (error) {
+                status.textContent = error.message;
+                cancel.disabled = false;
+            }
+        });
+        card.append(title, status, events, approval, cancel);
+        chatBox?.appendChild(card);
+        if (chatBox) chatBox.scrollTop = chatBox.scrollHeight;
+        try {
+            const transcript = readMemory().filter((item) => item.type === "user" || item.type === "ai").slice(-21, -1);
+            const prefs = conversationPreferences();
+            const created = await androidAgentRequest("/tasks", {
+                method: "POST",
+                token: androidOwnerToken,
+                body: {
+                    text,
+                    history: transcript.map((item) => ({ role: item.type === "user" ? "user" : "model", text: item.text })),
+                    profile: { name: prefs.name || "", language: prefs.language || "auto", style: prefs.style || "short" },
+                    context: { timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone }
+                }
+            });
+            let task = created.task;
+            taskId = task.id;
+            while (true) {
+                renderMainAgentTask(card, task);
+                if (["completed", "failed", "cancelled", "timed_out"].includes(task.status)) break;
+                await new Promise((resolve) => window.setTimeout(resolve, 1200));
+                const latest = await androidAgentRequest(`/tasks/${encodeURIComponent(taskId)}`, { token: androidOwnerToken });
+                task = latest.task;
+            }
+            const reply = task.status === "completed"
+                ? task.result?.text || "EV completed the task."
+                : task.result?.text || task.error?.message || `EV task ${task.status}.`;
+            showMessage("EV", reply, "ai");
+        } catch (error) {
+            status.textContent = error.message || "EV could not complete this task.";
+            showMessage("SYSTEM", status.textContent, "ai");
+        } finally {
+            messageInput.disabled = false;
+            sendButton.disabled = false;
+            if (!voiceConversationActive) messageInput.focus();
+        }
+    }
+
     function setAndroidDeviceStatus(message, state = "") {
         if (!androidDeviceStatus) return;
         androidDeviceStatus.textContent = message;
         androidDeviceStatus.classList.toggle("is-saved", state === "connected");
         androidDeviceStatus.classList.toggle("is-error", state === "error");
-    }
-
-    function setAndroidAccessibilityStatus(device) {
-        if (!androidAccessibilityStatus) return;
-        if (!device) {
-            androidAccessibilityStatus.textContent = "Accessibility status is not available until a paired phone reports in.";
-            androidAccessibilityStatus.classList.remove("is-saved", "is-error");
-            return;
-        }
-        androidAccessibilityStatus.textContent = device.accessibilityEnabled
-            ? "EV Accessibility Service is enabled on the paired phone."
-            : "EV Accessibility Service is disabled. App launch and URL opening remain available; UI interaction is unavailable.";
-        androidAccessibilityStatus.classList.toggle("is-saved", device.accessibilityEnabled === true);
-        androidAccessibilityStatus.classList.remove("is-error");
     }
 
     function renderAndroidDevices(devices = []) {
@@ -219,13 +436,84 @@ document.addEventListener("DOMContentLoaded", () => {
         }
     }
 
+    async function loadPersonalMemories() {
+        if (!androidOwnerToken || !personalMemoryList || !personalMemoryStatus) return;
+        personalMemoryStatus.textContent = "Loading owner-approved memories…";
+        personalMemoryList.replaceChildren();
+        try {
+            const data = await androidAgentRequest("/memory", { token: androidOwnerToken });
+            personalMemoryStatus.textContent = data.persistence?.durable
+                ? "Saved memories are stored durably and separately from this conversation."
+                : "Persistent storage is not configured. EV will not save new personal memories.";
+            for (const memory of data.memories || []) {
+                const row = document.createElement("div");
+                row.className = "android-device-row";
+                const editor = document.createElement("textarea");
+                editor.className = "api-key-input";
+                editor.rows = 2;
+                editor.maxLength = 300;
+                editor.value = memory.text;
+                editor.setAttribute("aria-label", "Edit saved memory");
+                const actions = document.createElement("div");
+                actions.className = "api-key-actions";
+                const save = document.createElement("button");
+                save.type = "button";
+                save.className = "api-key-save";
+                save.textContent = "Save edit";
+                save.addEventListener("click", async () => {
+                    if (!androidOwnerToken) return;
+                    save.disabled = true;
+                    try {
+                        await androidAgentRequest("/memory/update", {
+                            method: "POST",
+                            token: androidOwnerToken,
+                            body: { id: memory.id, text: editor.value }
+                        });
+                        personalMemoryStatus.textContent = "Memory updated.";
+                        await loadPersonalMemories();
+                    } catch (error) {
+                        personalMemoryStatus.textContent = error.message;
+                    } finally {
+                        save.disabled = false;
+                    }
+                });
+                const remove = document.createElement("button");
+                remove.type = "button";
+                remove.className = "api-key-clear";
+                remove.textContent = "Delete";
+                remove.addEventListener("click", async () => {
+                    if (!androidOwnerToken || !window.confirm("Delete this saved EV memory?")) return;
+                    remove.disabled = true;
+                    try {
+                        await androidAgentRequest("/memory/delete", {
+                            method: "POST",
+                            token: androidOwnerToken,
+                            body: { id: memory.id }
+                        });
+                        personalMemoryStatus.textContent = "Memory deleted.";
+                        await loadPersonalMemories();
+                    } catch (error) {
+                        personalMemoryStatus.textContent = error.message;
+                        remove.disabled = false;
+                    }
+                });
+                actions.append(save, remove);
+                row.append(editor, actions);
+                personalMemoryList.appendChild(row);
+            }
+            if (!data.memories?.length) personalMemoryList.textContent = "No personal memories have been approved yet.";
+        } catch (error) {
+            personalMemoryStatus.textContent = error.message;
+        }
+    }
+
     function refreshAndroidCompanion() {
-        if (!window.JarvisNative?.refreshAndroidDeviceStatus) {
+        if (!window.EVNative?.refreshAndroidDeviceStatus) {
             setAndroidDeviceStatus("Open EV in the Android companion to check its device connection.");
             return;
         }
         setAndroidDeviceStatus("Checking paired Android device…");
-        window.JarvisNative.refreshAndroidDeviceStatus();
+        window.EVNative.refreshAndroidDeviceStatus();
     }
 
     async function signInAndroidOwner() {
@@ -247,7 +535,14 @@ document.addEventListener("DOMContentLoaded", () => {
                 setAndroidDeviceStatus("Signed in, but the device list could not be loaded.");
                 return;
             }
-            setAndroidDeviceStatus("Signed in. This owner session stays in page memory only.");
+            await loadPersonalMemories();
+            try {
+                await syncCurrentConversation();
+                setAndroidDeviceStatus("Signed in. This owner session stays in page memory only.");
+            } catch (error) {
+                showConversationPersistenceError(error);
+                setAndroidDeviceStatus("Signed in, but this conversation could not be synced to backend storage.");
+            }
         } catch (error) {
             androidOwnerToken = null;
             setAndroidDeviceStatus(error.message, "error");
@@ -283,21 +578,21 @@ document.addEventListener("DOMContentLoaded", () => {
             androidPairingCode?.focus();
             return;
         }
-        if (!window.JarvisNative?.pairAndroidDevice) {
+        if (!window.EVNative?.pairAndroidDevice) {
             setAndroidDeviceStatus("Open this page in the EV Android companion to exchange the pairing code.", "error");
             return;
         }
         setAndroidDeviceStatus("Pairing this Android companion over HTTPS…");
-        window.JarvisNative.pairAndroidDevice(code);
+        window.EVNative.pairAndroidDevice(code);
     }
 
     function disconnectAndroidCompanion() {
-        if (!window.JarvisNative?.disconnectAndroidDevice) {
+        if (!window.EVNative?.disconnectAndroidDevice) {
             setAndroidDeviceStatus("Disconnect this device from the EV Android companion app.", "error");
             return;
         }
         setAndroidDeviceStatus("Revoking this device credential…");
-        window.JarvisNative.disconnectAndroidDevice();
+        window.EVNative.disconnectAndroidDevice();
     }
 
     function renderAndroidAgentTask(task) {
@@ -400,23 +695,65 @@ document.addEventListener("DOMContentLoaded", () => {
 
     function readMemory() {
         try {
-            return JSON.parse(localStorage.getItem(MEMORY_KEY) || "[]");
+            return conversationStorage.readMessages();
         } catch (error) {
+            console.warn("Unable to read or migrate saved chat memory:", error);
+            conversationStorageBlocked = true;
             return [];
         }
     }
 
+    function readConversationArchive() {
+        try {
+            return conversationStorage.readArchive();
+        } catch (error) {
+            conversationStorageBlocked = true;
+            console.error("Unable to safely read or migrate the EV conversation archive:", error);
+            throw new Error("EV could not safely read the archived conversations. Existing archive data was left untouched.");
+        }
+    }
+
+    function saveConversationArchive(archive) {
+        try {
+            conversationStorage.saveArchive(archive);
+            return true;
+        } catch (error) {
+            console.error("Unable to save the EV conversation archive:", error);
+            return false;
+        }
+    }
+
     function saveMemory(memory) {
-        localStorage.setItem(
-            MEMORY_KEY,
-            JSON.stringify(memory.slice(-30))
-        );
+        if (conversationStorageBlocked) return false;
+        try {
+            conversationStorage.saveMessages(memory);
+            return true;
+        } catch (error) {
+            console.error("Unable to save EV conversation history:", error);
+            conversationStorageBlocked = true;
+            if (conversationStorageStatus) {
+                conversationStorageStatus.textContent = "EV could not save this conversation on this device. Existing saved data was left untouched.";
+                conversationStorageStatus.hidden = false;
+            }
+            return false;
+        }
     }
 
     function addToMemory(sender, text, type) {
         const memory = readMemory();
-        memory.push({ sender, text, type });
-        saveMemory(memory);
+        if (conversationStorageBlocked) return false;
+        const entry = { id: crypto.randomUUID(), createdAt: new Date().toISOString(), sender, text, type };
+        memory.push(entry);
+        if (!saveMemory(memory)) return false;
+        if (androidOwnerToken && (type === "user" || (type === "ai" && sender !== "SYSTEM"))) {
+            conversationSyncQueue = conversationSyncQueue
+                .then(() => persistConversationMessage(entry))
+                .catch((error) => {
+                    console.error("EV conversation sync failed:", error);
+                    showConversationPersistenceError(error);
+                });
+        }
+        return true;
     }
 
     function showMessage(sender, text, type, save = true) {
@@ -456,7 +793,12 @@ document.addEventListener("DOMContentLoaded", () => {
     }
 
     function loadSavedChat() {
+        getCurrentConversationId();
         const memory = readMemory();
+        if (conversationStorageBlocked && conversationStorageStatus) {
+            conversationStorageStatus.textContent = "EV could not safely read or migrate local conversation data. Existing data was not removed; new messages may not be saved.";
+            conversationStorageStatus.hidden = false;
+        }
         const transientStatus = new Set([
             "System online. AI brain ready.",
             "Secure backend and WhatsApp bridge online. Explicit commands only.",
@@ -469,68 +811,6 @@ document.addEventListener("DOMContentLoaded", () => {
             showMessage(sender || "EV", item.text || "", item.type || "ai", false);
         });
     }
-
-    function getApiKey() {
-        try { return (localStorage.getItem(API_KEY_STORAGE) || "").trim(); }
-        catch (_) { return ""; }
-    }
-
-    function setApiKeyStatus(message, state = "") {
-        if (!apiKeyStatus) return;
-        apiKeyStatus.textContent = message;
-        apiKeyStatus.classList.toggle("is-saved", state === "saved");
-        apiKeyStatus.classList.toggle("is-error", state === "error");
-    }
-
-    function refreshApiKeyStatus() {
-        if (apiKeyInput) apiKeyInput.value = ""; // Never place a saved secret back into the visible field.
-        setApiKeyStatus(getApiKey()
-            ? "Key saved locally · not verified with Google."
-            : "No key saved on this device.", getApiKey() ? "saved" : "");
-    }
-
-    function saveApiKey() {
-        const value = apiKeyInput?.value.trim() || "";
-        if (!value) {
-            setApiKeyStatus("Enter your Gemini API key first. Nothing was saved.", "error");
-            apiKeyInput?.focus();
-            return;
-        }
-        // Shape check only. This neither contacts Google nor authenticates the key.
-        const plausibleGeminiKey = /^(?:AIza[A-Za-z0-9_-]{20,96}|AQ\.[A-Za-z0-9_-]{20,96})$/.test(value);
-        if (!plausibleGeminiKey) {
-            setApiKeyStatus("Use a standard AIza… key or an AI Studio authorization key starting AQ. This local format check does not verify the key with Google. Nothing was saved.", "error");
-            apiKeyInput?.focus();
-            return;
-        }
-        try {
-            localStorage.setItem(API_KEY_STORAGE, value);
-            if (apiKeyInput) apiKeyInput.value = "";
-            setApiKeyStatus("Key saved locally · format looks plausible only; Google has not verified it.", "saved");
-        } catch (_) {
-            setApiKeyStatus("Could not save in this browser. Check device storage settings and try again.", "error");
-        }
-    }
-
-    function clearApiKey() {
-        try { localStorage.removeItem(API_KEY_STORAGE); }
-        catch (_) { setApiKeyStatus("Could not clear browser-local storage.", "error"); return; }
-        if (apiKeyInput) apiKeyInput.value = "";
-        setApiKeyStatus("Saved key cleared from this browser/device.");
-    }
-
-    function openApiKeySettings() {
-        if (voiceSettings) voiceSettings.hidden = false;
-        if (settingsToggle) settingsToggle.setAttribute("aria-expanded", "true");
-        document.body.classList.add("menu-open");
-        setApiKeyStatus("A Gemini API key is required for AI chat replies. Add it here to continue.", "error");
-        window.setTimeout(() => {
-            apiKeySettings?.scrollIntoView({ behavior: "smooth", block: "center" });
-            apiKeyInput?.focus({ preventScroll: true });
-        }, 180);
-    }
-
-    
 
 async function askGemini(interaction = null) {
     const messages = readMemory()
@@ -560,7 +840,8 @@ async function askGemini(interaction = null) {
             response = await fetch(BACKEND_CHAT_URL, {
                 method: "POST",
                 headers: {
-                    "Content-Type": "application/json"
+                    "Content-Type": "application/json",
+                    ...(androidOwnerToken ? { Authorization: `Bearer ${androidOwnerToken}` } : {})
                 },
                 body: JSON.stringify({
                     messages,
@@ -681,7 +962,7 @@ async function askGemini(interaction = null) {
     }
     function normalizeVoiceStopPhrase(text) {
         return String(text || "").normalize("NFC").toLowerCase()
-            .replace(/^\s*(?:kalki|కల్కి)[,\s]*/i, "")
+            .replace(/^\s*(?:ev|e\s+v)[,\s]*/i, "")
             .replace(/[.,!?;:…]+/g, " ")
             .replace(/\s+/g, " ").trim()
             .replace(/\s+(?:please|now)$/i, "").trim();
@@ -725,7 +1006,7 @@ async function askGemini(interaction = null) {
     function openWhatsApp() {
         // Non-HTTP scheme is handled by the Android wrapper and cannot send a message.
         const whatsappUrl = "whatsapp://send";
-        showMessage("J.A.R.V.I.S", "Opening WhatsApp. No message was sent.", "ai");
+        showMessage("EV", "Opening WhatsApp. No message was sent.", "ai");
         window.location.href = whatsappUrl;
     }
     function handleLocalCommand(text) {
@@ -904,6 +1185,21 @@ async function askGemini(interaction = null) {
             if (!ttsAutoRead?.checked) speak("Voice conversation stopped.");
             return;
         }
+        if (/\b(?:remember|save (?:this|that)|keep in mind)\b/i.test(commandText)) {
+            if (!androidOwnerToken) {
+                showMessage("EV", "Sign in with the EV owner passphrase in Settings before saving personal memory.", "ai");
+                finishVoiceTurn();
+                return;
+            }
+            await runMainAgentTask(userText);
+            finishVoiceTurn();
+            return;
+        }
+        if (androidOwnerToken && /\b(?:search (?:the )?web|web search|find current|open|launch|list|show)\b.*\b(?:web|phone|android|app|apps|youtube|current|latest)\b/i.test(commandText)) {
+            await runMainAgentTask(userText);
+            finishVoiceTurn();
+            return;
+        }
         const desktopAction = detectDesktopAction(commandText);
         if (desktopAction) {
             showDesktopApprovalCard(desktopAction);
@@ -963,12 +1259,45 @@ async function askGemini(interaction = null) {
         }
     }
 
-    function clearChat() {
+    async function clearChat() {
+        if (!window.confirm("Delete the current conversation from this device and EV's saved conversation history? This does not delete personal memories.")) return;
+        await deleteCurrentConversation({ deleteRemote: true });
+    }
+
+    async function deleteCurrentConversation({ deleteRemote = false } = {}) {
         stopSpeaking();
-        localStorage.removeItem(MEMORY_KEY);
+        if (deleteRemote && androidOwnerToken) {
+            try {
+                await androidAgentRequest(`/conversations/${encodeURIComponent(getCurrentConversationId())}`, {
+                    method: "DELETE",
+                    token: androidOwnerToken
+                });
+            } catch (error) {
+                if (error.code !== "CONVERSATION_NOT_FOUND") {
+                    showConversationPersistenceError(error);
+                    return false;
+                }
+            }
+        }
+        try {
+            conversationStorage.deleteCurrentConversation();
+            localStorage.removeItem(CONVERSATION_ID_KEY);
+            conversationStorageBlocked = false;
+            currentConversationId = null;
+            if (conversationStorageStatus) conversationStorageStatus.hidden = true;
+        } catch (error) {
+            console.error("Unable to delete saved EV conversation:", error);
+            if (conversationStorageStatus) {
+                conversationStorageStatus.textContent = "EV could not delete the saved conversation. Existing data was left untouched.";
+                conversationStorageStatus.hidden = false;
+            }
+            return false;
+        }
         if (chatBox) chatBox.replaceChildren();
         document.body.classList.remove("has-conversation");
         if (messageInput) messageInput.value = "";
+        getCurrentConversationId();
+        return true;
     }
 
 async function startNewConversation() {
@@ -981,7 +1310,14 @@ async function startNewConversation() {
         .slice(-30);
 
     if (!transcript.length) {
-        clearChat();
+        if (conversationStorageBlocked) {
+            if (conversationStorageStatus) {
+                conversationStorageStatus.textContent = "EV could not safely read the current conversation, so it was left untouched. Resolve the storage issue before starting a new conversation.";
+                conversationStorageStatus.hidden = false;
+            }
+            return;
+        }
+        await deleteCurrentConversation();
         return;
     }
 
@@ -1009,7 +1345,8 @@ async function startNewConversation() {
         const response = await fetch(BACKEND_CHAT_URL, {
             method: "POST",
             headers: {
-                "Content-Type": "application/json"
+                "Content-Type": "application/json",
+                ...(androidOwnerToken ? { Authorization: `Bearer ${androidOwnerToken}` } : {})
             },
             body: JSON.stringify({
                 messages,
@@ -1028,17 +1365,20 @@ async function startNewConversation() {
             throw new Error(data.message || "EV could not create the conversation summary.");
         }
 
-        const archive = JSON.parse(localStorage.getItem(ARCHIVE_KEY) || "[]");
+        const archive = readConversationArchive();
 
         archive.push({
+            id: crypto.randomUUID(),
             summary: data.reply.trim(),
             savedAt: new Date().toISOString(),
-            messageCount: transcript.length
+            messageCount: transcript.length,
+            messages: transcript.map(({ id, createdAt, sender, text, type }) => ({ id, createdAt, sender, text, type }))
         });
 
-        localStorage.setItem(ARCHIVE_KEY, JSON.stringify(archive.slice(-25)));
+        if (!saveConversationArchive(archive)) throw new Error("EV could not save the archive. Your current conversation was not cleared.");
+        await archiveBackendConversation(getCurrentConversationId());
 
-        clearChat();
+        if (!await deleteCurrentConversation()) throw new Error("The current conversation could not be safely cleared.");
         showMessage("SYSTEM", "Previous conversation summarized and saved. EV is ready for a fresh conversation.", "ai", false);
 
     } catch (error) {
@@ -1372,7 +1712,7 @@ async function startNewConversation() {
     }
 
     function installAndroidSharePreview() {
-        const preview = document.getElementById("kalki-share-preview");
+        const preview = document.getElementById("ev-share-preview");
         const summary = document.getElementById("share-summary");
         const files = document.getElementById("share-files");
         const dismiss = document.getElementById("share-dismiss");
@@ -1388,7 +1728,7 @@ async function startNewConversation() {
             if (messageInput) { messageInput.value = `${action} this shared content.${subject}${body}\n\n[Draft — review and press Send to approve]`; messageInput.focus(); }
             showMessage("EV", `${action} draft prepared. Review it in the composer; no action was sent or executed.`, "ai");
         }));
-        window.addEventListener("kalki-share", (event) => {
+        window.addEventListener("ev-share", (event) => {
             shared = event.detail || {};
             const type = shared.mimeType || "shared content";
             const text = shared.text ? shared.text : `Received ${type}`;
@@ -1531,7 +1871,7 @@ async function startNewConversation() {
         }
     });
     androidAccessibilitySettingsButton?.addEventListener("click", () => {
-        if (window.JarvisNative?.openAccessibilitySettings) window.JarvisNative.openAccessibilitySettings();
+        if (window.EVNative?.openAccessibilitySettings) window.EVNative.openAccessibilitySettings();
         else setAndroidAccessibilityStatus(null);
     });
     androidAgentRunButton?.addEventListener("click", runAndroidAgentTask);
@@ -1597,9 +1937,6 @@ async function startNewConversation() {
         if (voiceSettings) voiceSettings.hidden = !open;
         settingsToggle.setAttribute("aria-expanded", String(open));
     });
-    saveApiKeyButton?.addEventListener("click", saveApiKey);
-    clearApiKeyButton?.addEventListener("click", clearApiKey);
-    apiKeyInput?.addEventListener("keydown", (event) => { if (event.key === "Enter") { event.preventDefault(); saveApiKey(); } });
 
     
     if (clearButton) clearButton.addEventListener("click", clearChat);
@@ -1621,7 +1958,6 @@ async function startNewConversation() {
     setupVoice();
     setupWake();
     loadSavedChat();
-    refreshApiKeyStatus();
     checkBackendStatus();
     console.log("EV AI fallback system loaded successfully.");
 });

@@ -2,7 +2,8 @@
  * No secrets, autonomous actions, or permission grants live in this file.
  */
 (() => {
-  const native = window.JarvisNative;
+  const native = window.EVNative;
+  const advanced = window.EVAdvanced;
   const status = { microphone: false, screenCapture: false, execution: 'idle' };
   const panel = document.createElement('section');
   panel.className = 'advanced-intelligence-panel';
@@ -15,9 +16,9 @@
   if (host) host.appendChild(panel);
   const grid = panel.querySelector('#ai-status-grid');
   function render() { grid.innerHTML = Object.entries(status).map(([k,v]) => `<span><b>${k.replace(/([A-Z])/g,' $1')}</b><em class="${v===true?'on':''}">${v===true?'ready':v}</em></span>`).join(''); }
-  function send(action) { if (!native) { status.execution = 'WebView only'; render(); return; } status.execution = action === 'camera' ? 'opening external camera' : 'awaiting consent'; render(); try { ({screen: native.requestScreenCapture, camera: native.openCamera, file: native.chooseSourceFile}[action] || (()=>{})).call(native); } catch { status.execution = 'unavailable'; render(); } }
+  function send(action) { if (!native || !advanced) { status.execution = 'WebView only'; render(); return; } status.execution = action === 'camera' ? 'opening external camera' : 'awaiting consent'; render(); try { const target = action === 'camera' ? native : advanced; ({screen: advanced.requestScreenCapture, camera: native.openCamera, file: advanced.chooseSourceFile}[action] || (()=>{})).call(target); } catch { status.execution = 'unavailable'; render(); } }
   panel.addEventListener('click', async e => { const action=e.target.closest('[data-ai-action]')?.dataset.aiAction; if (!action) return; if (action==='plan') { status.execution='plan prepared — approval required'; render(); return; } send(action); });
   panel.querySelector('.ai-collapse').onclick = e => { const open=e.currentTarget.getAttribute('aria-expanded')==='true'; e.currentTarget.setAttribute('aria-expanded',String(!open)); panel.querySelector('.ai-panel-body').hidden=open; e.currentTarget.textContent=open?'+':'−'; };
-  window.addEventListener('kalki-native-capability', e => { Object.assign(status, typeof e.detail==='string' ? (()=>{try{return JSON.parse(e.detail)}catch{return {}}})() : (e.detail || {})); render(); });
+  window.addEventListener('ev-native-capability', e => { Object.assign(status, typeof e.detail==='string' ? (()=>{try{return JSON.parse(e.detail)}catch{return {}}})() : (e.detail || {})); render(); });
   render();
 })();

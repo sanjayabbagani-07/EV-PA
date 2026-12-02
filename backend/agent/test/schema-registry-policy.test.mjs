@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { validate, assertValidSchema, toGeminiSchema } from '../schema.mjs';
 import { ToolRegistry, MAX_RESULT_CHARS } from '../registry.mjs';
 import { evaluate, classifyConsequential } from '../policy.mjs';
-import { redact, redactDeep, looksSensitive } from '../redact.mjs';
+import { redact, redactDeep, looksSensitive, safeMemoryTexts } from '../redact.mjs';
 import { AdapterHub } from '../adapters.mjs';
 import { echoTool } from './helpers.mjs';
 
@@ -133,7 +133,14 @@ test('redact: secrets never survive', () => {
   assert.equal(redact('card 4111 1111 1111 1111', { numbers: true }), 'card [redacted-number]');
   assert.deepEqual(redactDeep({ password: 'p', nested: { token: 't', ok: 'fine' } }), { password: '[redacted]', nested: { token: '[redacted]', ok: 'fine' } });
   assert.equal(looksSensitive('my password is hunter2'), true);
+  assert.equal(looksSensitive('My PIN is 1234'), true);
+  assert.equal(looksSensitive('verification code 654321'), true);
   assert.equal(looksSensitive('I prefer green tea'), false);
+  assert.deepEqual(safeMemoryTexts([
+    { text: 'My PIN is 1234' },
+    { text: 'I prefer green tea' },
+    { text: 'verification code 654321' },
+  ]), ['I prefer green tea']);
 });
 
 test('adapter hub: honest about missing and disconnected environments', async () => {

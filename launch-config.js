@@ -2,7 +2,7 @@
  * Pending authentication, billing, entitlement, and metering services.
  * Do not use this client-side object as proof of subscription or access.
  */
-window.KALKI_LAUNCH_CONFIG = Object.freeze({
+window.EV_LAUNCH_CONFIG = Object.freeze({
   status: 'pending_backend',
   beta: { enabled: true, inviteRequired: true },
   billing: { enabled: false, provider: null, checkoutUrl: null },

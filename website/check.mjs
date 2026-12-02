@@ -14,7 +14,7 @@ const packageJson = JSON.parse(await readFile(new URL('./package.json', import.m
 const effectsBuild = await readFile(new URL('./vite.effects.config.js', import.meta.url), 'utf8');
 const publish = await readFile(new URL('./publish.mjs', import.meta.url), 'utf8');
 
-assert.match(product, /import logoAsset from '\.\/assets\/kalki-logo\.jpg'/, 'the product site must bundle its KALKI logo');
+assert.match(product, /import logoAsset from '\.\.\/\.\.\/frontend\/ev-icon\.png'/, 'the product site must use the EV icon');
 assert.ok(packageJson.dependencies['framer-motion'], 'Framer Motion must be installed');
 assert.ok(packageJson.devDependencies.tailwindcss, 'Tailwind CSS must be installed');
 for (const name of ['bot-avatars', 'border-beam', 'thinking-orbs', 'voice-glow', 'liquid-gooey', 'metal-fx', 'img-fx', 'three']) {
@@ -40,7 +40,7 @@ assert.match(standalone, /\.\.\/\.\.\/frontend\/kalki-effects\.css/, 'the standa
 for (const marker of ['ThinkingOrb', 'BorderBeam', 'VoiceBeam', 'BotAvatar', '<Liquid', 'kalki-gooey-item', '<MetalFx', '<ImageGeneration', 'pixels-organic', 'pixels-mechanic', 'sweep-gradient', 'local image', 'never uploaded', 'without another mic']) {
   assert.ok(lab.toLowerCase().includes(marker.toLowerCase()), `assistant effects lab must include ${marker}`);
 }
-assert.match(lab, /new URL\('\.\.\/1789578396977-559ec457\.jpg', window\.location\.href\)/, 'the image reveal must load the KALKI logo from /frontend/1789578396977-559ec457.jpg');
+assert.match(lab, /new URL\('\.\.\/ev-icon\.png', window\.location\.href\)/, 'the image reveal must load the EV icon from the frontend');
 assert.match(lab, /This is not AI image generation/, 'image reveal must not be described as image generation');
 assert.match(lab, /separate composer-style card[\s\S]*does not surround the live message composer/, 'the beam preview must not claim to wrap the real composer');
 assert.match(lab, /URL\.createObjectURL\(file\)/, 'selected images must remain local browser object URLs');
@@ -77,7 +77,7 @@ assert.ok(!/kalki-avatar-root|kalki-thinking-root|kalki-composer-effects-root/.t
 assert.ok(!/ImageEffectSection|BotAvatarsSection|ImageGeneration|BotAvatar|image-effect|bot-avatars/.test(product), 'Libraries.dev demos belong in the assistant, not the product website');
 assert.ok(!/image-effect|bot-avatar/.test(assistantCss), 'marketing-site demo styles should be removed');
 assert.match(html, /<html lang="en">/, 'public site must be English-only');
-assert.match(html, /jarvis-mobile-edition\/frontend\//, 'KALKI app backlink must point to the existing app');
+assert.match(product, /https:\/\/ev-pa-frontend\.vercel\.app\//, 'the product site must link to the canonical EV assistant');
 assert.match(product, /useReducedMotion/, 'product site motion must respect reduced-motion preferences');
 assert.match(product, /SIMULATOR ONLY/, 'social integration status must remain honest');
 assert.match(product, /NOT RELEASED/, 'Android release status must remain honest');

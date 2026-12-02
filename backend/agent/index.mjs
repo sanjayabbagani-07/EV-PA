@@ -2,6 +2,7 @@
 // by a Cloudflare Worker wrapper later. Pass env explicitly; nothing reads process.env in here.
 import { ToolRegistry } from './registry.mjs';
 import { InMemoryStore } from './store.mjs';
+import { PostgresStore } from './postgres-store.mjs';
 import { AgentEngine } from './engine.mjs';
 import { AdapterHub } from './adapters.mjs';
 import { createAgentApi } from './http.mjs';
@@ -19,4 +20,4 @@ export function createAgentRuntime({ env = {}, fetchImpl = globalThis.fetch, sto
   return { engine, store, registry, adapters, api };
 }
 
-export { ToolRegistry, InMemoryStore, AgentEngine, AdapterHub, createAgentApi, BUILTIN_TOOLS, ANDROID_TOOLS };
+export { ToolRegistry, InMemoryStore, PostgresStore, AgentEngine, AdapterHub, createAgentApi, BUILTIN_TOOLS, ANDROID_TOOLS };

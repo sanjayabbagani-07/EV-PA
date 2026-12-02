@@ -1,7 +1,7 @@
 const CHANNEL_HANDLE_URL = 'https://www.youtube.com/@growthos_telugu';
 const CHANNEL_VIDEOS_URL = `${CHANNEL_HANDLE_URL}/videos`;
-const CHANNEL_NAME = 'GrowthOS Telugu';
-const USER_AGENT = 'GrowthOS-EV-Public-Analytics/1.0';
+const CHANNEL_NAME = 'EV Telugu';
+const USER_AGENT = 'EV-Public-Analytics/1.0';
 const DAY_MS = 24 * 60 * 60 * 1000;
 
 function unavailable(reason) {

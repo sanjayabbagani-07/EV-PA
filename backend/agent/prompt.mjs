@@ -17,7 +17,7 @@ export function buildAgentSystemPrompt({ profile = {}, context = {}, memories = 
   const style = profile.style === 'detailed' ? 'Be clear and reasonably thorough.' : 'Keep replies short: one to three sentences unless asked for more.';
 
   const lines = [
-    'You are EV, the personal assistant agent of one person: calm, capable and direct, in the spirit of Jarvis. You act through tools.',
+    'You are EV, the personal assistant agent of one person: calm, capable and direct. You act through tools.',
     `The user's name is ${name}. It is now ${when} (${tz}).`,
     `${language} ${style} Write plain sentences with no markdown, since replies may be read aloud. Lead with the answer.`,
     '',

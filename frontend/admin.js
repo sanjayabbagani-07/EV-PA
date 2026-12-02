@@ -1,5 +1,5 @@
 (() => {
-  const API='https://jarvis-mobile-edition-alpha.vercel.app', authPanel=document.getElementById('auth-panel'), dashboard=document.getElementById('dashboard'), tokenInput=document.getElementById('admin-token'), authMessage=document.getElementById('auth-message'), message=document.getElementById('dashboard-message');
+  const API='https://ev-pa-backend.onrender.com', authPanel=document.getElementById('auth-panel'), dashboard=document.getElementById('dashboard'), tokenInput=document.getElementById('admin-token'), authMessage=document.getElementById('auth-message'), message=document.getElementById('dashboard-message');
   let token='', session='';
   const msg=t=>message.textContent=t||'';
   async function request(path, options={}) { const headers={...(options.headers||{}),Authorization:`Bearer ${token}`}; if(session) headers['X-EV-Session']=session; const r=await fetch(API+path,{...options,headers,cache:'no-store'}); const d=await r.json().catch(()=>({})); if(!r.ok) throw Error(d.message||d.error?.message||`Request failed (${r.status})`); return d; }
@@ -17,5 +17,5 @@
   document.getElementById('logout-btn').onclick=async()=>{try{await request('/api/admin/logout',{method:'POST'})}catch{} session='';token='';dashboard.hidden=true;authPanel.hidden=false;authMessage.textContent='Signed out.'};
   document.getElementById('export-data').onclick=async()=>{try{const d=await request('/api/admin/privacy/export');msg(d.message)}catch(e){msg(e.message)}};
   document.getElementById('delete-data').onclick=async()=>{if(!confirm('No data will be deleted in this guarded placeholder. Continue?'))return;try{const d=await request('/api/admin/privacy/delete',{method:'POST'});msg(d.message)}catch(e){msg(e.message)}};
-  document.getElementById('open-assistant').onclick=()=>window.open(new URL('./index.html',location.href).href,'kalki-assistant','popup,width=430,height=850');
+  document.getElementById('open-assistant').onclick=()=>window.open('https://ev-pa-frontend.vercel.app/','ev-assistant','popup,width=430,height=850');
 })();

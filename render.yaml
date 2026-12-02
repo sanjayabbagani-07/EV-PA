@@ -3,7 +3,7 @@ services:
     name: ev-pa-backend
     runtime: node
     rootDir: backend
-    buildCommand: npm install
+    buildCommand: npm ci
     startCommand: npm start
     healthCheckPath: /api/health
     envVars:
@@ -26,6 +26,8 @@ services:
       - key: EV_OWNER_PASSPHRASE
         sync: false
       - key: EV_SESSION_TTL_HOURS
+        sync: false
+      - key: DATABASE_URL
         sync: false
       - key: TAVILY_API_KEY
         sync: false

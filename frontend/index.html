@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="theme-color" content="#05060f">
   <title>EV — Personal AI Assistant</title>
-  <link rel="stylesheet" href="style.css?v=gemini-key-settings-1">
+  <link rel="stylesheet" href="style.css?v=ev-chat-backend-1">
   <link rel="stylesheet" href="everyday-tools.css?v=kalki-1">
   <link rel="stylesheet" href="layout-fix.css?v=two-mode-1">
   <link rel="stylesheet" href="overrides.css?v=ev-spacing-fix-1">
@@ -51,7 +51,7 @@
         </section>
       </section>
 
-      <section id="kalki-share-preview" class="share-preview" hidden aria-label="Shared content preview">
+      <section id="ev-share-preview" class="share-preview" hidden aria-label="Shared content preview">
         <div class="share-preview-head"><strong>SHARED WITH EV</strong><button id="share-dismiss" type="button" aria-label="Dismiss shared content">×</button></div>
         <p id="share-summary" class="share-summary"></p>
         <div id="share-files" class="share-files"></div>
@@ -64,6 +64,7 @@
         <small>Preview only. Choose an action to prepare a draft; nothing is sent or executed without your approval.</small>
       </section>
       <section id="chat" class="chat" aria-live="polite" aria-label="Conversation"></section>
+      <p id="conversation-storage-status" class="voice-setting-status" role="status" aria-live="polite" hidden></p>
       <section id="kalki-effects-panel" class="kalki-effects-panel" hidden aria-labelledby="kalki-effects-title">
         <header class="kalki-effects-panel-head"><div><p class="eyebrow">EV · ASSISTANT UI</p><h2 id="kalki-effects-title" tabindex="-1">Visual effects</h2></div><button id="kalki-effects-close" class="kalki-effects-back" type="button">← Back to chat</button></header>
         <p id="kalki-effects-load-error" class="kalki-effects-load-error" role="alert" hidden>The visual effects lab could not be opened. Check your connection, then reopen the panel to try again.</p>
@@ -93,13 +94,13 @@
             <label>Condition<select name="condition"><option value="keyword">Keyword match</option><option value="any">Any text (still allowlist-gated)</option></select></label>
             <label>Keyword matching<select name="matchMode"><option value="contains">Contains phrase</option><option value="word">Whole word</option></select></label>
             <label class="social-full">Condition keywords<input name="keywords" placeholder="price, guide, details (comma separated)"></label>
-            <label class="social-full">Comment private-reply CTA / non-follower reminder<textarea name="reply" required maxlength="1000" placeholder="Thanks! Follow @growthos_telugu, then DM {keyword} to get the resource."></textarea></label>
+            <label class="social-full">Comment private-reply CTA / non-follower reminder<textarea name="reply" required maxlength="1000" placeholder="Thanks! Follow @ev_assistant, then DM {keyword} to get the resource."></textarea></label>
             <label>Agreed DM keyword<input name="dmKeyword" required maxlength="40" value="GUIDE" placeholder="GUIDE"></label><label>Resource URL (PDF / link)<input name="resourceUrl" type="url" required placeholder="https://..." autocomplete="off"></label><label class="social-full">WhatsApp community invite URL (optional)<input name="inviteUrl" type="url" placeholder="https://chat.whatsapp.com/..." autocomplete="off"></label>
             <label class="social-full">Allowlist · Instagram usernames<input name="allowlist" required placeholder="creator_one, customer.two (comma, space or line separated)"></label>
           </div><label class="social-check"><input type="checkbox" checked disabled> Require explicit approval for every external action (locked on; external sending is not implemented)</label><button class="social-primary" type="submit">Save local rule · paused</button></form>
         </section>
         <section class="social-card" aria-labelledby="social-rule-list-title"><h3 id="social-rule-list-title">2 · Rules and controls</h3><p>Status: <strong id="social-agent-running">PAUSED / STOPPED</strong>. Enable individual rules for local simulations, then start or pause the simulator. This does not activate Instagram triggers.</p><div class="social-row"><button id="social-agent-toggle" class="social-primary" type="button">Start simulator</button><button id="social-agent-stop" class="social-danger" type="button">Stop all</button></div><div id="social-agent-rules" class="social-rule-list"></div></section>
-        <section class="social-card" aria-labelledby="social-sim-title"><h3 id="social-sim-title">3 · Simulate an incoming event</h3><p>Comment samples can only produce the single private CTA; comment events alone cannot authorize profile lookup. For an incoming DM/story reply, choose the simulated follow result. A link preview requires a confirmed follower result; non-followers get a follow reminder and must DM the agreed keyword again. This local simulation does not call Meta.</p><form id="social-simulate-form"><div class="social-form-grid"><label>Sample trigger<select name="trigger"><option value="comment">Post comment</option><option value="keyword">Incoming DM / agreed keyword</option><option value="story">Story reply DM</option></select></label><label>Profile check result (only after inbound DM)<select name="profileStatus"><option value="unknown">Unknown (block resource preview)</option><option value="follower">Follows @growthos_telugu</option><option value="notFollower">Does not follow</option></select></label><label>Sample username<input name="username" required maxlength="30" placeholder="allowlisted_username"></label><label class="social-full">Sample comment / DM / story reply<textarea name="eventText" required maxlength="1000" placeholder="Type sample event content, e.g. send me the guide"></textarea></label></div><div class="social-row"><button class="social-primary" type="submit">Generate local preview</button></div></form><p id="social-agent-status" class="social-status" role="status" aria-live="polite"></p></section>
+        <section class="social-card" aria-labelledby="social-sim-title"><h3 id="social-sim-title">3 · Simulate an incoming event</h3>        <p>Comment samples can only produce the single private CTA; comment events alone cannot authorize profile lookup. For an incoming DM/story reply, choose the simulated follow result. A link preview requires a confirmed follower result; non-followers get a follow reminder and must DM the agreed keyword again. This local simulation does not call Meta.</p><form id="social-simulate-form"><div class="social-form-grid"><label>Sample trigger<select name="trigger"><option value="comment">Post comment</option><option value="keyword">Incoming DM / agreed keyword</option><option value="story">Story reply DM</option></select></label><label>Profile check result (only after inbound DM)<select name="profileStatus"><option value="unknown">Unknown (block resource preview)</option><option value="follower">Follows @ev_assistant</option><option value="notFollower">Does not follow</option></select></label><label>Sample username<input name="username" required maxlength="30" placeholder="allowlisted_username"></label><label class="social-full">Sample comment / DM / story reply<textarea name="eventText" required maxlength="1000" placeholder="Type sample event content, e.g. send me the guide"></textarea></label></div><div class="social-row"><button class="social-primary" type="submit">Generate local preview</button></div></form><p id="social-agent-status" class="social-status" role="status" aria-live="polite"></p></section>
         <section id="social-agent-pending" class="social-preview" hidden aria-labelledby="social-preview-title"><h3 id="social-preview-title">Preview only</h3><p id="social-preview-detail"></p><p id="social-preview-action"></p><p class="social-boundary">Approval below acknowledges the displayed draft only. The Instagram send action is intentionally unavailable; no request will be made.</p><label class="social-check"><input id="social-preview-check" type="checkbox"> I reviewed this exact preview and explicitly approve recording my approval locally (not sending).</label><button id="social-preview-confirm" type="button" class="social-primary" disabled>Confirm local approval · no send</button></section>
         <section class="social-audit" aria-labelledby="social-audit-title"><div class="social-row"><h3 id="social-audit-title">Local audit log</h3><button id="social-agent-clear-audit" type="button" class="social-secondary">Clear local log</button></div><p>Browser-local record of rule changes, blocked samples, previews and approvals. No live Instagram metrics are available.</p><div id="social-agent-audit" class="social-audit-list" aria-live="polite"></div></section>
         <p class="social-boundary"><strong>Follow-check boundary:</strong> Meta user-profile consent is granted only after an inbound message or an icebreaker/persistent-menu interaction; a post comment alone is insufficient. A verified follower preview uses the `is_user_follow_business` profile field only after that consent. Meta allows a response for 24 hours after an inbound message; no timer/recheck is implemented here. If they follow later, ask them to DM the agreed keyword again so the app can check within a fresh messaging window. A comment private reply is a one-time CTA (within the platform comment-reply window); never send a second private reply for the same event. Real connection still requires Meta app/account setup, server-only App ID/secret, exact OAuth redirect URI, HTTPS webhook, current messaging/comment permissions and app review/advanced access. Secrets never belong in this page or repository.</p>
@@ -149,21 +150,24 @@
         <input id="desktop-pair-code" class="api-key-input" type="text" inputmode="numeric" autocomplete="one-time-code" maxlength="8" pattern="[0-9]{8}" placeholder="8-digit code from the desktop agent">
         <div class="api-key-actions"><button id="desktop-pair-button" type="button" class="api-key-save">Pair this desktop</button><button id="desktop-unpair-button" type="button" class="api-key-clear">Disconnect</button></div>
         <p id="desktop-agent-status" class="api-key-status" role="status" aria-live="polite">Not paired in this browser session.</p>
-        <a class="api-key-link" href="../desktop-agent/README.md" target="_blank" rel="noopener noreferrer">Desktop agent setup and safety details ↗</a>
+        <a class="api-key-link" href="../deektop-agent/README.md" target="_blank" rel="noopener noreferrer">Desktop agent setup and safety details ↗</a>
       </section>
       <section class="desktop-agent-settings" aria-labelledby="android-device-title">
         <div class="voice-setting-heading"><strong id="android-device-title">Android companion</strong><small>Securely pair this EV phone with your owner account.</small></div>
-        <p class="desktop-agent-note">Pairing enables launchable-app discovery and app/URL launching. Accessible UI actions require you to enable EV’s Accessibility Service manually. Pairing codes expire after five minutes and work once.</p>
+        <p class="desktop-agent-note">Pairing enables launchable-app discovery, app/URL launching, and optional user-authorized UI control. Pairing codes expire after five minutes and work once.</p>
         <label class="api-key-label" for="android-owner-passphrase">EV owner passphrase</label>
         <input id="android-owner-passphrase" class="api-key-input" type="password" autocomplete="current-password" maxlength="200" placeholder="Entered only to request a pairing code">
         <div class="api-key-actions"><button id="android-owner-sign-in" type="button" class="api-key-save">Sign in &amp; load devices</button><button id="android-create-pairing" type="button" class="api-key-clear">Create pairing code</button><button id="android-refresh-devices" type="button" class="api-key-clear">Refresh devices</button></div>
+        <div class="voice-setting-heading"><strong>Personal memory</strong><small>Owner-approved facts are separate from chat history.</small></div>
+        <p id="personal-memory-status" class="api-key-status" role="status" aria-live="polite">Sign in to review saved memories.</p>
+        <div id="personal-memory-list" class="api-key-status" aria-live="polite"></div>
         <label class="api-key-label" for="android-pairing-code">One-time pairing code</label>
         <input id="android-pairing-code" class="api-key-input" type="text" inputmode="text" autocomplete="one-time-code" autocapitalize="off" spellcheck="false" maxlength="48" pattern="[a-f0-9]{48}" placeholder="Paste the code on the EV Android app">
         <div class="api-key-actions"><button id="android-pair-device" type="button" class="api-key-save">Pair this phone</button><button id="android-disconnect-device" type="button" class="api-key-clear">Disconnect this phone</button></div>
         <p id="android-device-status" class="api-key-status" role="status" aria-live="polite">Checking Android companion availability…</p>
         <p id="android-accessibility-status" class="api-key-status" role="status" aria-live="polite">Accessibility status is not available until a paired phone reports in.</p>
         <div class="api-key-actions"><button id="android-accessibility-settings" type="button" class="api-key-clear">Open Android Accessibility Settings</button></div>
-        <p class="desktop-agent-note">To authorize UI interaction: open Accessibility Settings, select “EV user-authorized app control,” review the explanation, and enable it yourself. Return to EV to refresh status. You can turn it off at any time in Android Settings.</p>
+        <p class="desktop-agent-note">To authorize UI interaction, open Android Accessibility Settings, review “EV user-authorized app control,” and enable it yourself. You can turn it off at any time in Android Settings.</p>
         <div id="android-device-list" class="api-key-status" aria-live="polite"></div>
         <label class="api-key-label" for="android-agent-command">Ask EV to control the paired Android phone</label>
         <textarea id="android-agent-command" class="api-key-input" rows="3" maxlength="1000" placeholder="For example: List launchable apps on my paired phone."></textarea>
@@ -172,21 +176,13 @@
         <div id="android-agent-approval" class="android-agent-approval" hidden></div>
         <p class="voice-setting-status">The passphrase and owner session are kept in page memory only. Device credentials are stored encrypted by Android and can be revoked here or from the paired phone.</p>
       </section>
-      <section id="gemini-api-settings" class="api-key-settings" aria-labelledby="gemini-key-title">
-        <div class="api-key-heading"><strong id="gemini-key-title">Gemini API key</strong><small>Required for AI chat replies</small></div>
-        <label class="api-key-label" for="gemini-api-key">Google AI Studio key</label>
-        <input id="gemini-api-key" class="api-key-input" type="password" inputmode="text" autocomplete="off" autocapitalize="off" spellcheck="false" maxlength="100" aria-describedby="gemini-key-privacy gemini-key-status" placeholder="Paste your Gemini API key">
-        <p id="gemini-key-privacy" class="api-key-help">Saved only in this browser or device. When you ask EV for an AI reply, the key is sent directly from this page to Google’s Gemini API over HTTPS. It is not stored on EV’s server. Anyone with access to this browser profile may be able to access browser-local data.</p>
-        <p id="gemini-key-status" class="api-key-status" role="status" aria-live="polite">No key saved on this device.</p>
-        <div class="api-key-actions"><button id="save-api-key" type="button" class="api-key-save">Save key on this device</button><button id="clear-api-key" type="button" class="api-key-clear">Clear saved key</button></div>
-        <a class="api-key-link" href="https://aistudio.google.com/app/apikey" target="_blank" rel="noopener noreferrer">Get a Gemini API key from Google AI Studio ↗</a>
-      </section>
     </section>
     <a class="sheet-link" href="admin.html">▣ Admin dashboard</a>
   </aside>
   <div class="sheet-backdrop"></div>
 
-  <script src="script.js?v=android-control-2"></script>
+  <script src="conversation-storage.js?v=1"></script>
+  <script src="script.js?v=ev-conversation-storage-2"></script>
   <script src="advanced-intelligence.js"></script>
   <script src="social-agent.js?v=local-preview-1"></script>
   <script>
@@ -279,7 +275,7 @@
     const effectsPanel = document.getElementById('kalki-effects-panel');
     const composerWrap = document.querySelector('.composer-wrap');
     const welcomeSurface = document.querySelector('.welcome');
-    const sharePreview = document.getElementById('kalki-share-preview');
+    const sharePreview = document.getElementById('ev-share-preview');
     function setSurface(surface) {
       const assistant = surface === 'assistant';
       const creator = surface === 'creator';
@@ -315,7 +311,7 @@
     document.getElementById('tools-menu-link')?.addEventListener('click', () => toggleMenu(false));
     creatorForm?.addEventListener('submit', (event) => { event.preventDefault(); const topic=document.getElementById('creator-topic').value.trim(); if(!topic)return; const lang=document.getElementById('creator-language').value, length=document.getElementById('creator-length').value, style=document.getElementById('creator-style').value, audience=document.getElementById('creator-audience').value||'Telugu viewers'; const esc=(v)=>String(v).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','\"':'&quot;',"'":'&#39;'}[c])); const cards=[['Hook + script plan',`${lang} hook: “${esc(topic)} గురించి 3 quick points — చివరి tip miss అవ్వకండి.”\n\nBeat 1 (0–3s): Curiosity hook\nBeat 2 (3–${length==='30 seconds'?'20':'35'}s): Explain one useful idea with a clear example\nBeat 3: Recap + soft CTA for ${esc(audience)}`],['Metadata',`Title: ${esc(topic)} — Telugu creator short\nDescription: A concise ${esc(lang)} explainer for ${esc(audience)}. Verify every claim before recording.\nTags: ${esc(topic)}, Telugu AI, creator tips, Shorts, ${esc(style)}`],['Assets + voice',`Footage search keywords: ${esc(topic)}, creator desk, abstract technology, phone screen (use only original/licensed/permissioned media).\nVoiceover: ${esc(lang)}, warm and energetic, ${length}.\nSubtitles: burn-in-safe Telugu/Teluglish captions; Music: royalty-free or original only.`],['Thumbnail prompt',`Vertical thumbnail concept: cinematic ${esc(style)} creator setup, bold Telugu headline about “${esc(topic)}”, high contrast, clean subject, no logos or copyrighted characters, 9:16-safe composition.`]]; document.getElementById('creator-output-title').textContent=`${topic} · ${length}`; document.getElementById('creator-cards').replaceChildren(...cards.map(([t,b])=>{const d=document.createElement('article');d.className='creator-card';d.innerHTML=`<h3>${t}</h3><p>${b.replace(/\n/g,'<br>')}</p>`;return d;})); document.getElementById('creator-workflow').textContent=`Brief → ${lang} script + hook → approved/licensed assets → ${esc(style)} edit plan → review-only preview → explicit export approval. Upload/publish remains unavailable.`; creatorOutput.hidden=false; creatorApproval.checked=false; creatorExport.disabled=true; creatorPanel.querySelectorAll('[data-creator-stage]').forEach((x,i)=>x.classList.toggle('is-active',i===5)); });
     creatorApproval?.addEventListener('change',()=>{creatorExport.disabled=!creatorApproval.checked;});
-    creatorExport?.addEventListener('click',()=>{if(!creatorApproval.checked)return; const blob=new Blob([JSON.stringify({type:'EV Creator Agent planning package',topic:document.getElementById('creator-topic').value,generatedAt:new Date().toISOString(),status:'planning-only',upload:false,publish:false},null,2)],{type:'application/json'}); const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download='kalki-creator-plan.json';a.click();URL.revokeObjectURL(a.href);});
+    creatorExport?.addEventListener('click',()=>{if(!creatorApproval.checked)return; const blob=new Blob([JSON.stringify({type:'EV Creator Agent planning package',topic:document.getElementById('creator-topic').value,generatedAt:new Date().toISOString(),status:'planning-only',upload:false,publish:false},null,2)],{type:'application/json'}); const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download='ev-creator-plan.json';a.click();URL.revokeObjectURL(a.href);});
     document.getElementById('creator-reset')?.addEventListener('click',()=>{creatorOutput.hidden=true; creatorForm.reset(); creatorPanel.querySelectorAll('[data-creator-stage]').forEach((x,i)=>x.classList.toggle('is-active',i===0));});
 
     const toolsSection = document.getElementById('everyday-tools');

@@ -1,1 +1,20 @@
 android/.gradle/
+/android/**/build/
+/android/local.properties
+node_modules/
+**/__pycache__/
+
+# Local release signing configuration and key material
+**/keystore.properties
+**/signing.properties
+*.jks
+*.keystore
+*.p12
+*.pfx
+*.pem
+*.key
+
+# Local environment files
+.env
+.env.*
+!.env.example

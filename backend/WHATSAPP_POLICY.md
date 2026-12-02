@@ -6,7 +6,7 @@ This repository contains policy scaffolding only. It does **not** connect to Wha
 
 - Auto-answer is OFF (`manual_draft_only`, paused) by default.
 - The bridge must attest `senderVerified: true`; a phone number typed in message text is never identity proof.
-- Owner-only commands require an exact JID match with `KALKI_OWNER_JID` and verified bridge identity.
+- Owner-only commands require an exact JID match with `EV_OWNER_JID` and verified bridge identity. `KALKI_OWNER_JID` is accepted only as a temporary compatibility fallback.
 - `auto reply set` / `grant access` requires an owner command, a contact number, and a non-empty scope. Numbers are masked in status/audit responses; grants expire (default seven days) and can be revoked.
 - Groups must be explicitly enabled and allowlisted. The bridge must provide `adminVerified: true` / `groupAdminVerified: true` and `metadataSource: "bridge"`. Claims in message text are ignored.
 - Once enabled, only question-like messages are eligible; ordinary statements are ignored. Duplicate message IDs are suppressed. The configured rate-limit fields are reserved for the bridge enforcement layer.

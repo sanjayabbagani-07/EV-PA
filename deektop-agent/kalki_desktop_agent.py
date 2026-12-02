@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""KALKI's local, allow-listed desktop companion. Standard library only."""
+"""EV's local, allow-listed desktop companion. Standard library only."""
 from __future__ import annotations
 
 import hmac
@@ -18,7 +18,7 @@ from typing import Any
 
 HOST = "127.0.0.1"
 PORT = 43187
-ALLOWED_ORIGIN = "https://vamshi-vfx.github.io"
+ALLOWED_ORIGIN = "https://ev-pa-frontend.vercel.app"
 PAIR_CODE_TTL = 300
 MAX_BODY_BYTES = 4096
 ALLOWED_ACTIONS = {"calculator", "notes", "browser"}
@@ -93,7 +93,7 @@ class AgentState:
 
 
 class Handler(BaseHTTPRequestHandler):
-    server_version = "KALKI-Desktop-Agent"
+    server_version = "EV-Desktop-Agent"
     sys_version = ""
 
     @property
@@ -206,7 +206,7 @@ class Handler(BaseHTTPRequestHandler):
                 self._send_json(401, {"ok": False, "message": "This browser session is not paired."})
                 return
             new_code = self.state.reset_pairing()
-        print(f"New KALKI pairing code (valid 5 minutes, one use): {new_code}", flush=True)
+        print(f"New EV pairing code (valid 5 minutes, one use): {new_code}", flush=True)
         self._send_json(200, {"ok": True, "message": "Disconnected. A new pairing code was printed in the desktop agent terminal."})
 
     def _command(self, body: dict[str, Any]) -> None:
@@ -221,7 +221,7 @@ class Handler(BaseHTTPRequestHandler):
         with self.state.lock:
             expected = self.state.session_token or ""
             if not expected or not hmac.compare_digest(supplied, expected):
-                self._send_json(401, {"ok": False, "message": "Pair this desktop again in KALKI Settings."})
+                self._send_json(401, {"ok": False, "message": "Pair this desktop again in EV Settings."})
                 return
             try:
                 result = launch_app(action)
@@ -235,13 +235,13 @@ def main() -> None:
     state = AgentState()
     server = ThreadingHTTPServer((HOST, PORT), Handler)
     server.agent_state = state  # type: ignore[attr-defined]
-    print("KALKI desktop agent listening on http://127.0.0.1:43187")
+    print("EV desktop agent listening on http://127.0.0.1:43187")
     print(f"Pairing code (valid for 5 minutes, one use): {state.pair_code}")
     print("Only Calculator, text editor, and blank browser tab are enabled. Ctrl+C stops the agent.")
     try:
         server.serve_forever()
     except KeyboardInterrupt:
-        print("\nKALKI desktop agent stopped.")
+        print("\nEV desktop agent stopped.")
     finally:
         server.server_close()
 

@@ -6,7 +6,7 @@ const state = {
   mode: 'manual_draft_only', paused: true, autoReplyOptIn: false,
   bridgeConfigured: false, paired: false, health: 'not_configured',
   allowlist: { chats: [], groups: [] }, rules: [], rateLimits: { perMinute: 5, perDay: 50 },
-  seenMessageIds: [], audit: [], ownerJid: String(process.env.KALKI_OWNER_JID || '').trim(),
+  seenMessageIds: [], audit: [], ownerJid: String(process.env.EV_OWNER_JID || process.env.KALKI_OWNER_JID || '').trim(),
   groups: new Map(), grants: new Map(), counters: new Map()
 };
 const now=()=>new Date().toISOString();

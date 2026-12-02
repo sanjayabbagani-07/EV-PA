@@ -100,8 +100,8 @@
   }
   function followCta(rule) {
     let message=String(rule.reply||'').replace(/\{keyword\}/gi,rule.dmKeyword);
-    if (!/\bfollow\b/i.test(message)) message=`Please follow @growthos_telugu. ${message}`;
-    if (!message.toLowerCase().includes(String(rule.dmKeyword).toLowerCase())) message+=` Then DM ${rule.dmKeyword} after following @growthos_telugu.`;
+    if (!/\bfollow\b/i.test(message)) message=`Please follow @ev_assistant. ${message}`;
+    if (!message.toLowerCase().includes(String(rule.dmKeyword).toLowerCase())) message+=` Then DM ${rule.dmKeyword} after following @ev_assistant.`;
     return message;
   }
   function onReady() {

@@ -3,23 +3,24 @@
 The repository contains a static frontend and a private Node backend. The intended production split is:
 
 - **Backend:** Render web service created from the repository's `render.yaml` (`ev-pa-backend`, root directory `backend`). Render exposes the service URL used by the frontend, for example `https://ev-pa-backend.onrender.com`.
-- **Frontend:** Vercel or GitHub Pages static hosting. The frontend must call that Render URL, not the Vercel frontend URL, for `/api/health`, `/api/command`, and other backend APIs.
+- **Frontend:** the verified Vercel static deployment at `https://ev-pa-frontend.vercel.app/` (repository homepage). Its root serves the EV assistant; `/frontend/` is not a valid route. The frontend calls the Render backend, not the Vercel frontend URL, for `/api/health`, `/api/command`, and other backend APIs.
 
 ## Render (backend)
 
 1. In Render, create a Blueprint from this repository, or create a Node web service with the same settings as `render.yaml`:
    - root directory: `backend`
-   - build command: `npm install`
+   - build command: `npm ci`
    - start command: `npm start`
    - health check: `/api/health`
 2. Keep `EV_API_TOKEN` secret. The Blueprint generates one; do not copy it into the frontend or GitHub.
-3. Set `ALLOWED_ORIGIN` to the final HTTPS frontend origin (for example `https://<project>.vercel.app`).
+3. Set `ALLOWED_ORIGIN` to `https://ev-pa-frontend.vercel.app`.
 4. Leave `WPP_BRIDGE_URL`, `WPP_BRIDGE_TOKEN`, and `WPP_SELF_CHAT_ID` blank until a private bridge is deliberately provisioned.
 5. Verify the public Render URL returns `ok: true` from `/api/health`.
+6. Attach a managed PostgreSQL database to the service and set `DATABASE_URL` to its private connection URL. The backend runs ordered, idempotent agent and conversation migrations at startup. Verify an authenticated `GET /api/agent/status` reports `persistence.durable: true`; without this setting, owner-approved personal memories are not saved and task/device/conversation records remain explicitly temporary.
 
 ## Vercel/frontend (last-mile configuration)
 
-Update the frontend's backend base/health and command URLs to the final Render HTTPS URL, then redeploy the static frontend. Do not set the backend URL to the Vercel frontend URL and do not expose `EV_API_TOKEN` in Vercel client-side variables. After deployment, check that the frontend loads and that a read-only health request succeeds.
+The frontend's backend base/health and command URLs are configured to the Render HTTPS URL in `frontend/script.js`. Do not set the backend URL to the Vercel frontend URL and do not expose `EV_API_TOKEN` in Vercel client-side variables. After deployment, check that the frontend loads and that a read-only health request succeeds.
 
 ## Launch contract and billing safety
 

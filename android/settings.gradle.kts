@@ -14,5 +14,5 @@ dependencyResolutionManagement {
     }
 }
 
-rootProject.name = "GrowthOS-Jarvis-Android"
+rootProject.name = "EV"
 include(":app")

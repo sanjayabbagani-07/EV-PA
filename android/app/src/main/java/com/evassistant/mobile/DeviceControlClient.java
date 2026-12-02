@@ -33,10 +33,11 @@ final class DeviceControlClient {
         this.context = context.getApplicationContext();
         this.credentials = new DeviceCredentialStore(context);
         try {
-            java.net.URI configured = new java.net.URI(BuildConfig.JARVIS_BACKEND_URL.trim());
+            java.net.URI configured = new java.net.URI(BuildConfig.EV_BACKEND_URL.trim());
             if (!"https".equalsIgnoreCase(configured.getScheme()) || configured.getHost() == null ||
                     configured.getRawUserInfo() != null || configured.getRawQuery() != null ||
                     configured.getRawFragment() != null ||
+                    (configured.getPort() != -1 && configured.getPort() != 443) ||
                     (configured.getRawPath() != null && !configured.getRawPath().isEmpty() && !"/".equals(configured.getRawPath()))) {
                 throw new IllegalArgumentException("EV backend URL must be an HTTPS origin without credentials or a path.");
             }
@@ -98,8 +99,8 @@ final class DeviceControlClient {
                     return;
                 }
                 JSONObject capabilities = new JSONObject();
-                capabilities.put("accessibilityEnabled", EVAccessibilityService.isEnabled(context));
                 capabilities.put("appDiscoveryAvailable", AndroidCommandExecutor.appDiscoveryAvailable(context));
+                capabilities.put("accessibilityEnabled", EVAccessibilityService.isEnabled(context));
                 JSONObject response = request("POST", "/api/agent/device/status", capabilities, token);
                 emit("ev-android-device-status", response.toString());
             } catch (Exception error) {
