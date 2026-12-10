@@ -13,6 +13,7 @@ export class InMemoryStore {
   #deviceCommands = new Map();
   #deviceCommandWaiters = new Map();
   #conversations = new Map();
+  #routines = new Map();
   constructor({ now = () => Date.now(), maxMemoriesPerUser = 100 } = {}) {
     this.now = now;
     this.maxMemoriesPerUser = maxMemoriesPerUser;
@@ -30,6 +31,103 @@ export class InMemoryStore {
   async saveTask(task) { task.updatedAt = new Date(this.now()).toISOString(); this.#tasks.set(task.id, task); return task; }
   async listTasks(userId, limit = 30) {
     return [...this.#tasks.values()].filter((t) => t.userId === userId).sort((a, b) => b.createdAt.localeCompare(a.createdAt)).slice(0, limit);
+  }
+
+  async createRoutine(routine) {
+    const key = `${routine.userId}:${routine.id}`;
+    if (this.#routines.has(key)) return null;
+    this.#routines.set(key, structuredClone(routine));
+    return structuredClone(routine);
+  }
+  async getRoutine(id, userId) {
+    const routine = this.#routines.get(`${userId}:${id}`);
+    return routine ? structuredClone(routine) : null;
+  }
+  async listRoutines(userId, limit = 30) {
+    return [...this.#routines.values()]
+      .filter((routine) => routine.userId === userId)
+      .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
+      .slice(0, limit)
+      .map((routine) => structuredClone(routine));
+  }
+  async saveRoutine(routine) {
+    const key = `${routine.userId}:${routine.id}`;
+    if (!this.#routines.has(key)) return false;
+    routine.updatedAt = new Date(this.now()).toISOString();
+    this.#routines.set(key, structuredClone(routine));
+    return true;
+  }
+  async transitionRoutine(id, userId, action, now = this.now()) {
+    const key = `${userId}:${id}`;
+    const routine = this.#routines.get(key);
+    if (!routine) return { ok: false, code: 'ROUTINE_NOT_FOUND' };
+    if (action === 'pause') {
+      if (routine.status !== 'active') return { ok: false, code: 'ROUTINE_NOT_ACTIVE' };
+      routine.status = 'paused';
+    } else if (action === 'resume') {
+      if (routine.status !== 'paused' || !routine.nextRunAt) return { ok: false, code: 'ROUTINE_NOT_RESUMABLE' };
+      if (Date.parse(routine.nextRunAt) <= now) routine.nextRunAt = new Date(now + 60_000).toISOString();
+      routine.status = 'active';
+    } else if (action === 'cancel') {
+      routine.status = 'cancelled';
+      routine.nextRunAt = null;
+    } else {
+      throw new Error('Unsupported routine transition.');
+    }
+    routine.updatedAt = new Date(now).toISOString();
+    return { ok: true, routine: structuredClone(routine) };
+  }
+  async deleteRoutine(id, userId) { return this.#routines.delete(`${userId}:${id}`); }
+  async claimDueRoutines(now = this.now(), limit = 10) {
+    const due = [...this.#routines.values()]
+      .filter((routine) => routine.status === 'active' && Date.parse(routine.nextRunAt || '') <= now &&
+        !(routine.runs || []).some((run) => ['starting', 'queued', 'running', 'awaiting_approval'].includes(run.status)))
+      .sort((a, b) => a.nextRunAt.localeCompare(b.nextRunAt))
+      .slice(0, limit);
+    for (const routine of due) {
+      const scheduledFor = routine.nextRunAt;
+      routine.runs = [...(routine.runs || []), {
+        id: crypto.randomUUID(), scheduledFor, startedAt: new Date(now).toISOString(),
+        taskId: null, status: 'starting',
+      }].slice(-30);
+      routine.lastRunAt = new Date(now).toISOString();
+      routine.nextRunAt = routine.repeatIntervalMs
+        ? new Date(now + routine.repeatIntervalMs).toISOString()
+        : null;
+      if (!routine.repeatIntervalMs) routine.status = 'completed';
+      routine.updatedAt = new Date(now).toISOString();
+    }
+    return due.map((routine) => structuredClone(routine));
+  }
+  async updateRoutineRun(userId, routineId, runId, update) {
+    const routine = this.#routines.get(`${userId}:${routineId}`);
+    const run = routine?.runs?.find((item) => item.id === runId);
+    if (!run) return false;
+    Object.assign(run, update);
+    routine.updatedAt = new Date(this.now()).toISOString();
+    return true;
+  }
+  async reconcileRoutineRuns(now = this.now()) {
+    for (const routine of this.#routines.values()) {
+      for (const run of routine.runs || []) {
+        if (!['starting', 'queued', 'running', 'awaiting_approval'].includes(run.status)) continue;
+        if (!run.taskId) {
+          if (now - Date.parse(run.startedAt) > 120_000) {
+            run.status = 'failed';
+            run.error = 'The backend restarted before this scheduled task could be recorded.';
+          }
+          continue;
+        }
+        const task = this.#tasks.get(run.taskId);
+        if (!task || task.userId !== routine.userId) {
+          run.status = 'failed';
+          run.error = 'The scheduled task record is unavailable.';
+        } else {
+          run.status = task.status;
+          if (['completed', 'failed', 'cancelled', 'timed_out'].includes(task.status)) run.finishedAt = task.finishedAt || new Date(now).toISOString();
+        }
+      }
+    }
   }
 
   async createConversation(ownerId, id, title = 'New conversation') {

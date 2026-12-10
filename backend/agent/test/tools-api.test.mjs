@@ -100,12 +100,12 @@ const SECRET = 'k'.repeat(48);
 const PASS = 'correct horse battery';
 const GEM = 'AIzaSyAPITESTKEY123456789012345678';
 
-function apiHarness(script = [], envOverride = {}) {
+function apiHarness(script = [], envOverride = {}, fetchImpl = globalThis.fetch) {
   const clock = makeClock();
   const model = scriptedModel(script);
   const pending = [];
   const env = { GEMINI_API_KEY: GEM, EV_SESSION_SECRET: SECRET, EV_OWNER_PASSPHRASE: PASS, ...envOverride };
-  const rt = createAgentRuntime({ env, generate: model, now: clock.now, sleep: async () => {}, logger: { error() {}, warn() {} }, waitUntil: (p) => pending.push(p) });
+  const rt = createAgentRuntime({ env, fetchImpl, generate: model, now: clock.now, sleep: async () => {}, logger: { error() {}, warn() {} }, waitUntil: (p) => pending.push(p) });
   const call = (method, pathname, { body, token, ip = '1.1.1.1' } = {}) => rt.api({ method, pathname, body, ip, headers: token ? { authorization: `Bearer ${token}` } : {} });
   const login = async () => (await call('POST', '/api/agent/login', { body: { passphrase: PASS } })).json.token;
   return { rt, call, login, model, clock, settle: () => Promise.all(pending.splice(0)) };
@@ -156,10 +156,131 @@ test('api: status and tools expose capability state, never secrets', async () =>
   const token = await h.login();
   const s = await h.call('GET', '/api/agent/status', { token });
   assert.equal(s.json.model.configured, true);
+  assert.equal(s.json.model.provider, 'gemini');
+  assert.equal(s.json.model.providers.find((provider) => provider.name === 'gemini').configured, true);
+  assert.equal(s.json.model.providers.find((provider) => provider.name === 'anthropic').configured, false);
   assert.deepEqual(s.json.adapters, { browser: { state: 'not_configured' }, android: { state: 'not_configured' } });
   assert.equal(s.json.tools.find((t) => t.name === 'web_search').available, false);
   const dump = JSON.stringify(s.json);
   for (const secret of [GEM, SECRET, PASS]) assert.ok(!dump.includes(secret));
+});
+
+test('api: provider status exposes configured models but never provider secrets or endpoints', async () => {
+  const anthropicKey = 'sk-ant-provider-secret';
+  const openAiKey = 'sk-openai-provider-secret';
+  const h = apiHarness([], {
+    EV_MODEL_PROVIDER: 'anthropic',
+    EV_MODEL_FALLBACKS: 'openai',
+    ANTHROPIC_API_KEY: anthropicKey,
+    OPENAI_API_KEY: openAiKey,
+    OPENAI_BASE_URL: 'https://private-model-endpoint.example/v1',
+  });
+  const token = await h.login();
+  const status = await h.call('GET', '/api/agent/status', { token });
+  assert.equal(status.json.model.provider, 'anthropic');
+  assert.equal(status.json.model.configured, true);
+  assert.deepEqual(status.json.model.fallbacks, ['openai']);
+  const serialized = JSON.stringify(status.json);
+  for (const secret of [anthropicKey, openAiKey, 'private-model-endpoint.example']) assert.ok(!serialized.includes(secret));
+});
+
+test('api: provider diagnostics require owner auth and never return credentials', async () => {
+  const sent = [];
+  const h = apiHarness([], { GEMINI_API_KEY: 'diagnostic-secret' }, async (_url, init) => {
+    sent.push({ headers: init.headers, body: JSON.parse(init.body) });
+    return jsonResponse({ candidates: [{ content: { parts: [{ text: 'OK' }] } }] });
+  });
+  assert.equal((await h.call('POST', '/api/agent/providers/test', { body: { provider: 'gemini' } })).status, 401);
+  const token = await h.login();
+  const result = await h.call('POST', '/api/agent/providers/test', { token, body: { provider: 'gemini' } });
+  assert.equal(result.json.test.ok, true);
+  assert.equal(result.json.test.provider, 'gemini');
+  assert.ok(sent[0].headers['x-goog-api-key'] === 'diagnostic-secret');
+  assert.ok(!JSON.stringify(result.json).includes('diagnostic-secret'));
+  assert.equal((await h.call('POST', '/api/agent/providers/test', { token, body: { provider: 'unknown' } })).status, 400);
+});
+
+test('api: provider diagnostic failures are useful but do not expose upstream credentials or body text', async () => {
+  const h = apiHarness([], { GEMINI_API_KEY: 'diagnostic-secret' }, async () =>
+    jsonResponse({ error: { message: 'diagnostic-secret leaked by upstream' } }, 401));
+  const token = await h.login();
+  const result = await h.call('POST', '/api/agent/providers/test', { token, body: { provider: 'gemini' } });
+  assert.equal(result.status, 503);
+  assert.equal(result.json.code, 'MODEL_KEY_REJECTED');
+  assert.match(result.json.message, /backend Gemini key was rejected/);
+  assert.ok(!JSON.stringify(result.json).includes('diagnostic-secret'));
+});
+
+test('api: explicit image analysis is authenticated, size-limited, and not persisted as a task', async () => {
+  const sent = [];
+  const h = apiHarness([], {}, async (_url, init) => {
+    sent.push(JSON.parse(init.body));
+    return jsonResponse({ candidates: [{ content: { parts: [{ text: 'A red vehicle.' }] } }] });
+  });
+  const body = {
+    prompt: 'Describe this image.',
+    mimeType: 'image/jpeg',
+    imageData: '/9j/4AAQSkZJRgABAQAAAQABAAD/',
+  };
+  assert.equal((await h.call('POST', '/api/agent/vision', { body })).status, 401);
+  const token = await h.login();
+  const result = await h.call('POST', '/api/agent/vision', { token, body });
+  assert.deepEqual(result.json.analysis, { text: 'A red vehicle.', provider: 'gemini' });
+  assert.equal(sent[0].contents[0].parts[1].inlineData.data, body.imageData);
+  assert.equal(sent[0].tools, undefined);
+  assert.equal((await h.call('GET', '/api/agent/tasks', { token })).json.tasks.length, 0);
+  assert.equal((await h.call('POST', '/api/agent/vision', {
+    token, body: { ...body, mimeType: 'text/plain' },
+  })).status, 400);
+  assert.equal((await h.call('POST', '/api/agent/vision', {
+    token, body: { ...body, imageData: 'QUFBQUFBQUFBQUFB' },
+  })).json.code, 'INVALID_IMAGE_DATA');
+  assert.equal((await h.call('POST', '/api/agent/vision', {
+    token, body: { ...body, imageData: 'A'.repeat(1_333_336) },
+  })).status, 413);
+});
+
+test('api: routines are owner-scoped, scheduled through the agent, and retain approval gates', async () => {
+  const action = {
+    name: 'routine_action', description: 'A consequential routine action.', permission: 'confirm', sideEffects: true,
+    parameters: { type: 'object', required: ['target'], properties: { target: { type: 'string' } } },
+    runs: 0,
+    async run() { action.runs += 1; return { ok: true, verified: true, data: { done: true } }; },
+  };
+  const h = apiHarness([{ calls: [{ name: action.name, args: { target: 'approved target' } }] }]);
+  h.rt.registry.register(action);
+  const token = await h.login();
+  const pathname = '/api/agent/routines';
+  assert.equal((await h.call('GET', pathname)).status, 401);
+  const created = await h.call('POST', pathname, {
+    token,
+    body: {
+      name: 'Morning check', text: 'Run my morning check',
+      runAt: new Date(h.clock.now() + 60_000).toISOString(), repeatIntervalMs: 0,
+    },
+  });
+  assert.equal(created.status, 201);
+  const id = created.json.routine.id;
+  assert.equal((await h.call('POST', pathname, {
+    token, body: { name: 'Sensitive', text: 'Use password hunter2', runAt: new Date(h.clock.now() + 60_000).toISOString() },
+  })).status, 400);
+  assert.equal((await h.call('POST', `${pathname}/${id}/pause`, { token, body: {} })).json.routine.status, 'paused');
+  assert.equal((await h.call('POST', `${pathname}/${id}/resume`, { token, body: {} })).json.routine.status, 'active');
+
+  h.clock.advance(61_000);
+  assert.equal(await h.rt.routineScheduler.tick(), 1);
+  await h.settle();
+  let routine = (await h.call('GET', `${pathname}/${id}`, { token })).json.routine;
+  assert.equal(routine.status, 'completed', 'a one-shot schedule is consumed once claimed');
+  assert.equal(routine.runs[0].status, 'awaiting_approval');
+  assert.equal(action.runs, 0, 'scheduled consequential actions remain paused for owner approval');
+
+  await h.call('POST', `${pathname}/${id}/cancel`, { token, body: {} });
+  routine = (await h.call('GET', `${pathname}/${id}`, { token })).json.routine;
+  assert.equal(routine.runs[0].status, 'cancelled');
+  assert.equal(action.runs, 0, 'cancelling the routine also cancels its pending task');
+  assert.equal((await h.call('DELETE', `${pathname}/${id}`, { token })).json.deleted, true);
+  assert.equal((await h.call('GET', `${pathname}/${id}`, { token })).status, 404);
 });
 
 test('api: create task (wait mode) runs the full loop with real tool dispatch', async () => {

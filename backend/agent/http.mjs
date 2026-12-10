@@ -41,6 +41,14 @@ function hasOnlyKeys(value, allowed) {
   return value && typeof value === 'object' && !Array.isArray(value) &&
     Object.keys(value).every((key) => allowed.includes(key));
 }
+function imageDataMatchesMime(mimeType, data) {
+  const bytes = Uint8Array.from(atob(data), (character) => character.charCodeAt(0));
+  if (mimeType === 'image/jpeg') return bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff;
+  if (mimeType === 'image/png') return [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a].every((byte, index) => bytes[index] === byte);
+  if (mimeType === 'image/webp') return String.fromCharCode(...bytes.slice(0, 4)) === 'RIFF' &&
+    String.fromCharCode(...bytes.slice(8, 12)) === 'WEBP';
+  return false;
+}
 function validCommandResult(body) {
   if (!hasOnlyKeys(body, ['ok', 'data', 'error', 'verified', 'verification']) || typeof body.ok !== 'boolean') return false;
   if (body.verified !== undefined && typeof body.verified !== 'boolean') return false;
@@ -62,11 +70,14 @@ function validTimeZone(tz) {
   try { new Intl.DateTimeFormat('en', { timeZone: tz }); return tz; } catch { return ''; }
 }
 
-export function createAgentApi({ engine, store, registry, adapters, env = {}, waitUntil = (p) => { p.catch(() => {}); }, now = () => Date.now() }) {
+export function createAgentApi({ engine, store, registry, adapters, env = {}, providers = null, modelRouter = null, routineScheduler = null, waitUntil = (p) => { p.catch(() => {}); }, now = () => Date.now() }) {
   const loginLimiter = new RateLimiter({ limit: 5, windowMs: 60_000, now });
   // Backstop in case a client spoofs its IP: caps attempts across everyone (single-owner app).
   const globalLoginLimiter = new RateLimiter({ limit: 30, windowMs: 10 * 60_000, now });
   const taskLimiter = new RateLimiter({ limit: 15, windowMs: 60_000, now });
+  const providerTestLimiter = new RateLimiter({ limit: 5, windowMs: 60_000, now });
+  const visionLimiter = new RateLimiter({ limit: 3, windowMs: 60_000, now });
+  const routineLimiter = new RateLimiter({ limit: 10, windowMs: 60_000, now });
   const pairingLimiter = new RateLimiter({ limit: 5, windowMs: 60_000, now });
   const pairingCreationLimiter = new RateLimiter({ limit: 5, windowMs: 60_000, now });
   const ttlSeconds = Math.min(72, Math.max(1, Number(env.EV_SESSION_TTL_HOURS) || 12)) * 3600;
@@ -173,6 +184,122 @@ export function createAgentApi({ engine, store, registry, adapters, env = {}, wa
     if (!claims || claims.sub !== OWNER) return err(401, 'UNAUTHORIZED', 'Sign in to use the agent.');
     const userId = claims.sub;
 
+    if (a === 'providers' && b === 'test' && seg.length === 2) {
+      if (method !== 'POST') return err(405, 'METHOD_NOT_ALLOWED', 'Use POST.');
+      if (!hasOnlyKeys(body, ['provider']) || !['gemini', 'anthropic', 'openai'].includes(body.provider)) {
+        return err(400, 'INVALID_PROVIDER', 'Select a supported provider.');
+      }
+      if (!providerTestLimiter.take(`provider-test:${userId}`)) return err(429, 'RATE_LIMITED', 'Provider checks are limited. Try again in a minute.');
+      if (!modelRouter?.testConnection) return err(503, 'PROVIDER_TEST_UNAVAILABLE', 'Provider checks are unavailable in this runtime.');
+      const startedAt = now();
+      try { await modelRouter.testConnection(body.provider); }
+      catch (error) {
+        if (error instanceof AgentError) return err(error.status, error.code, error.message);
+        throw error;
+      }
+      return ok({ test: { provider: body.provider, ok: true, elapsedMs: Math.max(0, now() - startedAt) } });
+    }
+
+    if (a === 'vision' && seg.length === 1) {
+      if (method !== 'POST') return err(405, 'METHOD_NOT_ALLOWED', 'Use POST.');
+      if (!hasOnlyKeys(body, ['prompt', 'mimeType', 'imageData']) ||
+          typeof body.prompt !== 'string' || body.prompt.trim().length < 3 || body.prompt.length > 1000 ||
+          !['image/jpeg', 'image/png', 'image/webp'].includes(body.mimeType) ||
+          typeof body.imageData !== 'string' ||
+          !/^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/.test(body.imageData) ||
+          body.imageData.length < 16 || body.imageData.length > 1_400_000) {
+        return err(400, 'INVALID_IMAGE_REQUEST', 'Provide a prompt and a valid JPEG, PNG, or WebP image up to 1 MB.');
+      }
+      const decodedBytes = body.imageData.length * 3 / 4 - (body.imageData.endsWith('==') ? 2 : body.imageData.endsWith('=') ? 1 : 0);
+      if (decodedBytes > 1_000_000) return err(413, 'IMAGE_TOO_LARGE', 'Images are limited to 1 MB.');
+      if (!imageDataMatchesMime(body.mimeType, body.imageData)) {
+        return err(400, 'INVALID_IMAGE_DATA', 'Image bytes do not match the declared JPEG, PNG, or WebP type.');
+      }
+      if (!visionLimiter.take(`vision:${userId}`)) return err(429, 'RATE_LIMITED', 'Image analysis is limited. Try again in a minute.');
+      if (!modelRouter?.analyzeImage) return err(503, 'VISION_UNAVAILABLE', 'Image analysis is unavailable in this runtime.');
+      let result;
+      try {
+        result = await modelRouter.analyzeImage({
+          prompt: body.prompt.trim(), mimeType: body.mimeType, data: body.imageData,
+        });
+      } catch (error) {
+        if (error instanceof AgentError) return err(error.status, error.code, error.message);
+        throw error;
+      }
+      return ok({ analysis: { text: String(result.text).slice(0, 6000), provider: result.provider } });
+    }
+
+    if (a === 'routines') {
+      if (seg.length === 1 && method === 'GET') {
+        await store.reconcileRoutineRuns(now());
+        return ok({ routines: await store.listRoutines(userId, 30), persistence: { durable: store.durable === true } });
+      }
+      if (seg.length === 1 && method === 'POST') {
+        if (!routineLimiter.take(`routine:${userId}`)) return err(429, 'RATE_LIMITED', 'Too many routine changes. Try again in a minute.');
+        const runAtPattern = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d{1,3})?)?(?:Z|[+-]\d{2}:\d{2})$/i;
+        if (!hasOnlyKeys(body, ['name', 'text', 'runAt', 'repeatIntervalMs']) ||
+            typeof body.name !== 'string' || body.name.trim().length < 1 || body.name.length > 60 ||
+            typeof body.text !== 'string' || body.text.trim().length < 3 || body.text.length > 1000 ||
+            typeof body.runAt !== 'string' || !runAtPattern.test(body.runAt) || !Number.isFinite(Date.parse(body.runAt)) ||
+            (body.repeatIntervalMs !== undefined && ![0, 86_400_000, 604_800_000].includes(body.repeatIntervalMs))) {
+          return err(400, 'INVALID_ROUTINE', 'Provide a name, task, valid run time, and an optional once/daily/weekly interval.');
+        }
+        if (looksSensitive(body.text)) return err(400, 'SENSITIVE_ROUTINE', 'EV will not schedule tasks containing passwords, verification codes, keys, or payment data.');
+        const runAt = Date.parse(body.runAt);
+        if (runAt < now() + 60_000 || runAt > now() + 365 * 24 * 60 * 60_000) {
+          return err(400, 'INVALID_ROUTINE_TIME', 'Choose a first run at least one minute from now and within one year.');
+        }
+        if ((await store.listRoutines(userId, 31)).length >= 30) return err(409, 'ROUTINE_LIMIT', 'EV supports up to 30 saved routines.');
+        const name = cleanLabel(body.name, 60);
+        if (!name) return err(400, 'INVALID_ROUTINE', 'Routine name must contain printable characters.');
+        const createdAt = new Date(now()).toISOString();
+        const routine = {
+          id: crypto.randomUUID(), userId, name, text: body.text.trim(),
+          status: 'active', nextRunAt: new Date(runAt).toISOString(),
+          repeatIntervalMs: body.repeatIntervalMs || null, createdAt, updatedAt: createdAt,
+          lastRunAt: null, runs: [],
+        };
+        await store.createRoutine(routine);
+        return ok({ routine, persistence: { durable: store.durable === true } }, 201);
+      }
+      if (seg.length === 1) return err(405, 'METHOD_NOT_ALLOWED', 'Use GET or POST.');
+      if (b && UUID.test(b) && seg.length === 2) {
+        if (method === 'DELETE') {
+          if (!routineLimiter.take(`routine:${userId}`)) return err(429, 'RATE_LIMITED', 'Too many routine changes. Try again in a minute.');
+          const routine = await store.getRoutine(b, userId);
+          if (!routine) return err(404, 'ROUTINE_NOT_FOUND', 'Routine not found.');
+          const runIsActive = (routine.runs || []).some((run) => ['starting', 'queued', 'running', 'awaiting_approval'].includes(run.status));
+          if (['active', 'paused'].includes(routine.status) || runIsActive) return err(409, 'ROUTINE_STILL_ACTIVE', 'Cancel the routine and wait for its current run to finish before deleting its history.');
+          await store.deleteRoutine(b, userId);
+          return ok({ id: b, deleted: true });
+        }
+        if (method !== 'GET') return err(405, 'METHOD_NOT_ALLOWED', 'Use GET.');
+        const routine = await store.getRoutine(b, userId);
+        return routine ? ok({ routine }) : err(404, 'ROUTINE_NOT_FOUND', 'Routine not found.');
+      }
+      if (b && UUID.test(b) && seg.length === 3 && ['pause', 'resume', 'cancel'].includes(c)) {
+        if (method !== 'POST') return err(405, 'METHOD_NOT_ALLOWED', 'Use POST.');
+        if (!hasOnlyKeys(body, [])) return err(400, 'INVALID_REQUEST', 'Routine controls do not accept arguments.');
+        const transition = await store.transitionRoutine(b, userId, c, now());
+        if (!transition.ok) {
+          if (transition.code === 'ROUTINE_NOT_FOUND') return err(404, transition.code, 'Routine not found.');
+          if (transition.code === 'ROUTINE_NOT_ACTIVE') return err(409, transition.code, 'Only an active routine can be paused.');
+          return err(409, transition.code, 'Only a paused routine with a remaining scheduled run can be resumed.');
+        }
+        const routine = transition.routine;
+        if (c === 'cancel') {
+          for (const run of routine.runs || []) {
+            if (!run.taskId || !['starting', 'queued', 'running', 'awaiting_approval'].includes(run.status)) continue;
+            await engine.cancel(run.taskId, userId);
+          }
+          await store.reconcileRoutineRuns(now());
+          return ok({ routine: await store.getRoutine(b, userId) });
+        }
+        return ok({ routine });
+      }
+      return err(404, 'NOT_FOUND', 'No such routine route.');
+    }
+
     if (a === 'conversations') {
       if (seg.length === 1 && method === 'GET') {
         return ok({
@@ -228,11 +355,15 @@ export function createAgentApi({ engine, store, registry, adapters, env = {}, wa
       adapterStatus.android = {
         state: store.hasConnectedDevice?.(userId) ? 'connected' : androidDevices.length ? 'disconnected' : 'not_configured',
       };
+      const selectedProvider = providers?.providers?.find((provider) => provider.name === providers.primary);
       return ok({
         model: {
-          configured: Boolean(env.GEMINI_API_KEY),
-          name: String(env.GEMINI_MODEL || 'gemini-3.8-flash'),
-          functionCalling: 'gemini-function-declarations',
+          configured: providers ? Boolean(selectedProvider?.configured) : Boolean(env.GEMINI_API_KEY),
+          provider: providers?.primary || 'gemini',
+          name: String(selectedProvider?.model || env.GEMINI_MODEL || 'gemini-3.8-flash'),
+          functionCalling: 'provider-neutral-tool-calling',
+          providers: providers?.providers || [],
+          fallbacks: providers?.fallbacks || [],
         },
         adapters: adapterStatus,
         tools: registry.list({ env: engine.toolEnv, userId }),

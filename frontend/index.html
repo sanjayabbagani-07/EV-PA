@@ -13,7 +13,7 @@
   <link rel="stylesheet" href="professional-ui.css?v=android-control-2">
   <link rel="stylesheet" href="motion-enhancements.css?v=0.1.0">
   <link rel="stylesheet" href="kalki-effects.css?v=3">
-  <style>.advanced-intelligence-panel{margin:18px auto 0;max-width:760px;border:1px solid rgba(255,61,74,.28);border-radius:18px;background:linear-gradient(145deg,rgba(25,29,42,.92),rgba(12,15,24,.9));box-shadow:0 14px 40px #0004;overflow:hidden}.ai-panel-head{display:flex;justify-content:space-between;align-items:center;padding:14px 16px}.ai-panel-head strong,.ai-panel-head small{display:block}.ai-panel-head small{color:var(--muted);font-size:10px;margin-top:4px}.ai-collapse{border:1px solid var(--line);border-radius:10px;background:transparent;color:var(--text);font-size:18px}.ai-panel-body{padding:0 16px 16px}.ai-status-grid{display:grid;grid-template-columns:repeat(4,1fr);gap:7px}.ai-status-grid span{padding:8px;border:1px solid var(--line);border-radius:10px;background:#ffffff05}.ai-status-grid b,.ai-status-grid em{display:block;font-size:10px}.ai-status-grid b{text-transform:capitalize;color:var(--muted)}.ai-status-grid em{font-style:normal;color:#f0b48c;margin-top:3px}.ai-status-grid em.on{color:var(--green)}.ai-actions{display:flex;gap:7px;flex-wrap:wrap;margin:12px 0}.ai-actions button,.ai-plan button{border:1px solid var(--line);border-radius:10px;padding:9px;background:#ffffff08;color:var(--text);font-size:11px}.ai-plan label{display:block;color:var(--muted);font-size:11px;margin-bottom:5px}.ai-plan textarea{width:100%;box-sizing:border-box;resize:vertical;border:1px solid var(--line);border-radius:10px;padding:9px;background:#090b11;color:var(--text);font:inherit;font-size:12px}.ai-plan button{margin-top:7px}.ai-unavailable{color:var(--muted);font-size:10px;line-height:1.4;margin:12px 0 0}@media(max-width:560px){.ai-status-grid{grid-template-columns:repeat(2,1fr)}.ai-actions button{flex:1 1 45%}}</style>
+  <style>.advanced-intelligence-panel{margin:18px auto 0;max-width:760px;border:1px solid rgba(255,61,74,.28);border-radius:18px;background:linear-gradient(145deg,rgba(25,29,42,.92),rgba(12,15,24,.9));box-shadow:0 14px 40px #0004;overflow:hidden}.ai-panel-head{display:flex;justify-content:space-between;align-items:center;padding:14px 16px}.ai-panel-head strong,.ai-panel-head small{display:block}.ai-panel-head small{color:var(--muted);font-size:10px;margin-top:4px}.ai-collapse{border:1px solid var(--line);border-radius:10px;background:transparent;color:var(--text);font-size:18px}.ai-panel-body{padding:0 16px 16px}.ai-status-grid{display:grid;grid-template-columns:repeat(4,1fr);gap:7px}.ai-status-grid span{padding:8px;border:1px solid var(--line);border-radius:10px;background:#ffffff05}.ai-status-grid b,.ai-status-grid em{display:block;font-size:10px}.ai-status-grid b{text-transform:capitalize;color:var(--muted)}.ai-status-grid em{font-style:normal;color:#f0b48c;margin-top:3px}.ai-status-grid em.on{color:var(--green)}.ai-actions{display:flex;gap:7px;flex-wrap:wrap;margin:12px 0}.ai-actions button,.ai-plan button{border:1px solid var(--line);border-radius:10px;padding:9px;background:#ffffff08;color:var(--text);font-size:11px}.ai-plan label{display:block;color:var(--muted);font-size:11px;margin-bottom:5px}.ai-plan textarea{width:100%;box-sizing:border-box;resize:vertical;border:1px solid var(--line);border-radius:10px;padding:9px;background:#090b11;color:var(--text);font:inherit;font-size:12px}.ai-plan button{margin-top:7px}.ai-unavailable{color:var(--muted);font-size:10px;line-height:1.4;margin:12px 0 0}.ai-vision-result{white-space:pre-wrap;overflow-wrap:anywhere;color:var(--text);font-size:12px;margin-top:8px}@media(max-width:560px){.ai-status-grid{grid-template-columns:repeat(2,1fr)}.ai-actions button{flex:1 1 45%}}</style>
 <link rel="icon" href="ev-icon.png">
   <link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Orbitron:wght@700;900&family=Rajdhani:wght@500;600;700&display=swap">
@@ -39,6 +39,11 @@
         <p class="eyebrow">YOUR AI COMPANION</p>
         <h2>How can I help<br><em>today?</em></h2>
         <p class="welcome-copy">Talk with EV hands-free, or type a message. Tap the microphone to start or stop voice conversation.</p>
+        <section id="ev-onboarding" class="ev-onboarding" hidden aria-labelledby="ev-onboarding-title">
+          <div class="ev-onboarding-head"><div><p class="eyebrow">WELCOME TO EV</p><h3 id="ev-onboarding-title">Your assistant, with you in control</h3></div><button id="ev-onboarding-dismiss" type="button" aria-label="Close EV setup guide">×</button></div>
+          <ol><li><strong>Ask first.</strong> EV can plan tasks; consequential actions pause for your approval.</li><li><strong>Choose what to enable.</strong> Pair a phone or enable microphone/accessibility only when needed. Android will request each permission in context.</li><li><strong>Know what leaves your device.</strong> Chat and explicitly selected images go to the configured backend/model provider. EV does not continuously capture the screen.</li><li><strong>Keep control.</strong> Review task progress, cancel active tasks, and revoke device pairing from Settings.</li></ol>
+          <div class="ev-onboarding-actions"><button id="ev-onboarding-settings" type="button">Review settings</button><button id="ev-onboarding-done" type="button">Continue to EV</button></div>
+        </section>
         <div class="suggestions" aria-label="Suggestions">
           <button type="button" onclick="document.getElementById('msg').value='Help me plan my day';document.getElementById('msg').focus()">Plan my day <span>→</span></button>
           <button type="button" onclick="document.getElementById('msg').value='Search the web for ';document.getElementById('msg').focus()">Search the web <span>→</span></button>
@@ -161,6 +166,27 @@
         <div class="voice-setting-heading"><strong>Personal memory</strong><small>Owner-approved facts are separate from chat history.</small></div>
         <p id="personal-memory-status" class="api-key-status" role="status" aria-live="polite">Sign in to review saved memories.</p>
         <div id="personal-memory-list" class="api-key-status" aria-live="polite"></div>
+        <div class="voice-setting-heading"><strong>AI model providers</strong><small>Provider credentials stay on the EV backend.</small></div>
+        <p id="agent-provider-status" class="api-key-status" role="status" aria-live="polite">Sign in to view configured agent providers.</p>
+        <div id="agent-provider-tests" class="api-key-actions" aria-label="Test configured providers"></div>
+        <div class="voice-setting-heading"><strong>Private image analysis</strong><small>Only the image you explicitly choose is sent to the configured provider; EV does not save it.</small></div>
+        <p class="api-key-status">Open EV Advanced below to select and analyze a JPEG, PNG, or WebP image. Screen capture currently asks Android for consent but does not capture an image for analysis.</p>
+        <div class="voice-setting-heading"><strong>Recent agent tasks</strong><small>Owner-scoped history from the EV agent.</small></div>
+        <div class="api-key-actions"><button id="agent-task-history-refresh" type="button" class="api-key-clear">Refresh task history</button></div>
+        <div id="agent-task-history" class="api-key-status" aria-live="polite">Sign in to view recent tasks.</div>
+        <div class="voice-setting-heading"><strong>EV routines</strong><small>Scheduled tasks use the same agent and approval gates. Consequential actions pause for your approval.</small></div>
+        <form id="ev-routine-form" class="ev-routine-form">
+          <label for="ev-routine-name">Routine name</label><input id="ev-routine-name" maxlength="60" required placeholder="Morning briefing">
+          <label for="ev-routine-task">What should EV do?</label><textarea id="ev-routine-task" rows="2" maxlength="1000" required placeholder="Tell me today's weather and top news"></textarea>
+          <label for="ev-routine-time">First run (your local time)</label><input id="ev-routine-time" type="datetime-local" required>
+          <label for="ev-routine-repeat">Repeat</label><select id="ev-routine-repeat"><option value="0">Only once</option><option value="86400000">Every day</option><option value="604800000">Every week</option></select>
+          <button type="submit" class="api-key-save">Save routine</button>
+        </form>
+        <p id="ev-routine-status" class="api-key-status" role="status" aria-live="polite">Sign in to create and manage routines.</p>
+        <div id="ev-routine-list" class="api-key-status" aria-live="polite"></div>
+        <div class="voice-setting-heading"><strong>Call a contact privately</strong><small>Contact lookup stays on this phone; EV opens the dialer but never places a call.</small></div>
+        <p id="ev-contact-call-status" class="api-key-status" role="status" aria-live="polite">Available in the EV Android companion.</p>
+        <div class="api-key-actions"><button id="ev-contact-call" type="button" class="api-key-clear">Choose contact and open dialer</button></div>
         <label class="api-key-label" for="android-pairing-code">One-time pairing code</label>
         <input id="android-pairing-code" class="api-key-input" type="text" inputmode="text" autocomplete="one-time-code" autocapitalize="off" spellcheck="false" maxlength="48" pattern="[a-f0-9]{48}" placeholder="Paste the code on the EV Android app">
         <div class="api-key-actions"><button id="android-pair-device" type="button" class="api-key-save">Pair this phone</button><button id="android-disconnect-device" type="button" class="api-key-clear">Disconnect this phone</button></div>
@@ -180,6 +206,21 @@
     <a class="sheet-link" href="admin.html">▣ Admin dashboard</a>
   </aside>
   <div class="sheet-backdrop"></div>
+  <details id="ev-floating-task" class="ev-floating-task" hidden>
+    <summary><span>EV task</span><span id="ev-floating-task-status">Idle</span></summary>
+    <p id="ev-floating-task-text"></p>
+    <p id="ev-floating-task-progress" role="status" aria-live="polite"></p>
+    <div><button id="ev-floating-task-review" type="button">Review progress</button><button id="ev-floating-task-cancel" type="button">Cancel task</button></div>
+  </details>
+  <dialog id="ev-agent-task-preview" class="ev-agent-task-preview">
+    <form method="dialog">
+      <h2>Review Android task</h2>
+      <p>Check or edit this request before EV starts. Consequential actions still require separate approval.</p>
+      <label for="ev-agent-task-preview-text">Task request</label>
+      <textarea id="ev-agent-task-preview-text" maxlength="1000" rows="4"></textarea>
+      <div class="api-key-actions"><button id="ev-agent-task-preview-cancel" type="submit" value="cancel" class="api-key-clear">Cancel</button><button id="ev-agent-task-preview-start" type="button" class="api-key-save">Start task</button></div>
+    </form>
+  </dialog>
 
   <script src="conversation-storage.js?v=1"></script>
   <script src="script.js?v=ev-conversation-storage-2"></script>

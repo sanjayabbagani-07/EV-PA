@@ -34,7 +34,7 @@ async function getAgentRuntime() {
         store = new InMemoryStore();
         console.warn('[agent] DATABASE_URL is not configured; persistent memory and agent records are disabled.');
       }
-      return createAgentRuntime({
+      const runtime = createAgentRuntime({
         store,
         env: process.env,
         fetchImpl: globalThis.fetch,
@@ -44,6 +44,8 @@ async function getAgentRuntime() {
           });
         }
       });
+      runtime.routineScheduler.start();
+      return runtime;
     })().catch((error) => {
       agentRuntimePromise = null;
       console.error('[agent] runtime initialization failed:', String(error?.code || error?.cause?.code || error?.name || 'unknown error').slice(0, 80));
@@ -61,11 +63,13 @@ function readAgentBody(req) {
     error.code = 'UNSUPPORTED_MEDIA_TYPE';
     throw error;
   }
+  const requestPath = new URL(req.url, `http://${req.headers.host}`).pathname;
+  const maxBodyChars = requestPath === '/api/agent/vision' ? 1_500_000 : 262_144;
   return new Promise((resolve, reject) => {
     let data = '';
     req.on('data', chunk => {
       data += chunk;
-      if (data.length > 262144) {
+      if (data.length > maxBodyChars) {
         const error = new Error('Request body is too large');
         error.code = 'REQUEST_TOO_LARGE';
         reject(error);

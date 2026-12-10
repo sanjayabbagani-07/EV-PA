@@ -41,6 +41,7 @@ export class PostgresStore {
       const migrations = [
         '001_agent_records.sql',
         '002_conversations.sql',
+        '003_routines.sql',
       ];
       for (const [index, filename] of migrations.entries()) {
         const version = index + 1;
@@ -133,6 +134,198 @@ export class PostgresStore {
       [userId, limit],
     );
     return rows.map((row) => row.data);
+  }
+
+  async createRoutine(routine) {
+    return this.#write('routine', routine.id, routine.userId, routine, {
+      status: routine.status, createdAt: routine.createdAt, updatedAt: routine.updatedAt,
+    });
+  }
+  async getRoutine(id, userId) { return this.#record('routine', id, userId); }
+  async listRoutines(userId, limit = 30) {
+    const { rows } = await this.#pool.query(
+      "SELECT data FROM ev_agent_records WHERE kind = 'routine' AND owner_id = $1 ORDER BY created_at DESC LIMIT $2",
+      [userId, limit],
+    );
+    return rows.map((row) => row.data);
+  }
+  async saveRoutine(routine) {
+    routine.updatedAt = new Date().toISOString();
+    return this.#write('routine', routine.id, routine.userId, routine, {
+      status: routine.status, createdAt: routine.createdAt, updatedAt: routine.updatedAt,
+    });
+  }
+  async transitionRoutine(id, ownerId, action, now = Date.now()) {
+    const client = await this.#pool.connect();
+    try {
+      await client.query('BEGIN');
+      const { rows } = await client.query(
+        "SELECT data FROM ev_agent_records WHERE kind = 'routine' AND id = $1 AND owner_id = $2 FOR UPDATE",
+        [id, ownerId],
+      );
+      const routine = rows[0]?.data;
+      if (!routine) {
+        await client.query('ROLLBACK');
+        return { ok: false, code: 'ROUTINE_NOT_FOUND' };
+      }
+      if (action === 'pause') {
+        if (routine.status !== 'active') {
+          await client.query('ROLLBACK');
+          return { ok: false, code: 'ROUTINE_NOT_ACTIVE' };
+        }
+        routine.status = 'paused';
+      } else if (action === 'resume') {
+        if (routine.status !== 'paused' || !routine.nextRunAt) {
+          await client.query('ROLLBACK');
+          return { ok: false, code: 'ROUTINE_NOT_RESUMABLE' };
+        }
+        if (Date.parse(routine.nextRunAt) <= now) routine.nextRunAt = new Date(now + 60_000).toISOString();
+        routine.status = 'active';
+      } else if (action === 'cancel') {
+        routine.status = 'cancelled';
+        routine.nextRunAt = null;
+      } else {
+        throw new Error('Unsupported routine transition.');
+      }
+      routine.updatedAt = new Date(now).toISOString();
+      await client.query(
+        "UPDATE ev_agent_records SET status = $3, updated_at = $4, data = $5::jsonb WHERE kind = 'routine' AND id = $1 AND owner_id = $2",
+        [id, ownerId, routine.status, new Date(now), JSON.stringify(routine)],
+      );
+      await client.query('COMMIT');
+      return { ok: true, routine };
+    } catch (error) {
+      await client.query('ROLLBACK');
+      throw error;
+    } finally { client.release(); }
+  }
+  async deleteRoutine(id, ownerId) {
+    const { rowCount } = await this.#pool.query(
+      "DELETE FROM ev_agent_records WHERE kind = 'routine' AND id = $1 AND owner_id = $2",
+      [id, ownerId],
+    );
+    return rowCount === 1;
+  }
+  async claimDueRoutines(now = Date.now(), limit = 10) {
+    const client = await this.#pool.connect();
+    try {
+      await client.query('BEGIN');
+      const { rows } = await client.query(
+        `SELECT id, owner_id, data FROM ev_agent_records
+         WHERE kind = 'routine' AND status = 'active' AND data->>'nextRunAt' <= $1
+           AND NOT EXISTS (
+             SELECT 1 FROM jsonb_array_elements(COALESCE(data->'runs', '[]'::jsonb)) AS run(item)
+             WHERE run.item->>'status' IN ('starting', 'queued', 'running', 'awaiting_approval')
+           )
+         ORDER BY data->>'nextRunAt' LIMIT $2 FOR UPDATE SKIP LOCKED`,
+        [new Date(now).toISOString(), limit],
+      );
+      const claimed = [];
+      for (const { id, owner_id: ownerId, data } of rows) {
+        data.runs = [...(data.runs || []), {
+          id: crypto.randomUUID(), scheduledFor: data.nextRunAt, startedAt: new Date(now).toISOString(),
+          taskId: null, status: 'starting',
+        }].slice(-30);
+        data.lastRunAt = new Date(now).toISOString();
+        data.nextRunAt = data.repeatIntervalMs ? new Date(now + data.repeatIntervalMs).toISOString() : null;
+        if (!data.repeatIntervalMs) data.status = 'completed';
+        data.updatedAt = new Date(now).toISOString();
+        await client.query(
+          "UPDATE ev_agent_records SET status = $3, updated_at = $4, data = $5::jsonb WHERE kind = 'routine' AND id = $1 AND owner_id = $2",
+          [id, ownerId, data.status, new Date(now), JSON.stringify(data)],
+        );
+        claimed.push(data);
+      }
+      await client.query('COMMIT');
+      return claimed;
+    } catch (error) {
+      await client.query('ROLLBACK');
+      throw error;
+    } finally { client.release(); }
+  }
+  async updateRoutineRun(userId, routineId, runId, update) {
+    const client = await this.#pool.connect();
+    try {
+      await client.query('BEGIN');
+      const { rows } = await client.query(
+        "SELECT data FROM ev_agent_records WHERE kind = 'routine' AND id = $1 AND owner_id = $2 FOR UPDATE",
+        [routineId, userId],
+      );
+      const routine = rows[0]?.data;
+      const run = routine?.runs?.find((item) => item.id === runId);
+      if (!run) {
+        await client.query('ROLLBACK');
+        return false;
+      }
+      Object.assign(run, update);
+      routine.updatedAt = new Date().toISOString();
+      await client.query(
+        "UPDATE ev_agent_records SET updated_at = $3, data = $4::jsonb WHERE kind = 'routine' AND id = $1 AND owner_id = $2",
+        [routineId, userId, new Date(routine.updatedAt), JSON.stringify(routine)],
+      );
+      await client.query('COMMIT');
+      return true;
+    } catch (error) {
+      await client.query('ROLLBACK');
+      throw error;
+    } finally { client.release(); }
+  }
+  async reconcileRoutineRuns(now = Date.now()) {
+    const { rows } = await this.#pool.query(
+      "SELECT id, owner_id FROM ev_agent_records WHERE kind = 'routine' AND jsonb_typeof(data->'runs') = 'array'",
+    );
+    for (const { id, owner_id: ownerId } of rows) {
+      const client = await this.#pool.connect();
+      try {
+        await client.query('BEGIN');
+        const { rows: lockedRows } = await client.query(
+          "SELECT data FROM ev_agent_records WHERE kind = 'routine' AND id = $1 AND owner_id = $2 FOR UPDATE",
+          [id, ownerId],
+        );
+        const data = lockedRows[0]?.data;
+        if (!data) {
+          await client.query('COMMIT');
+          continue;
+        }
+        let changed = false;
+        for (const run of data.runs || []) {
+          if (!['starting', 'queued', 'running', 'awaiting_approval'].includes(run.status)) continue;
+          if (!run.taskId) {
+            if (now - Date.parse(run.startedAt) > 120_000) {
+              run.status = 'failed';
+              run.error = 'The backend restarted before this scheduled task could be recorded.';
+              changed = true;
+            }
+            continue;
+          }
+          const taskRows = await client.query(
+            "SELECT data FROM ev_agent_records WHERE kind = 'task' AND id = $1 AND owner_id = $2",
+            [run.taskId, ownerId],
+          );
+          const task = taskRows.rows[0]?.data;
+          if (!task) {
+            run.status = 'failed';
+            run.error = 'The scheduled task record is unavailable.';
+            changed = true;
+          } else if (run.status !== task.status) {
+            run.status = task.status;
+            if (['completed', 'failed', 'cancelled', 'timed_out'].includes(task.status)) run.finishedAt = task.finishedAt || new Date(now).toISOString();
+            changed = true;
+          }
+        }
+        if (changed) {
+          data.updatedAt = new Date(now).toISOString();
+          await client.query(
+            "UPDATE ev_agent_records SET updated_at = $3, data = $4::jsonb WHERE kind = 'routine' AND id = $1 AND owner_id = $2",
+            [id, ownerId, new Date(now), JSON.stringify(data)],
+          );
+        }
+        await client.query('COMMIT');
+      } catch (error) {
+        await client.query('ROLLBACK');
+        throw error;
+      } finally { client.release(); }
+    }
   }
 
   async createApproval(approval) {

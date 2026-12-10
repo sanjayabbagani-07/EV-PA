@@ -45,6 +45,7 @@ export class ToolRegistry {
   has(name) { return this.#tools.has(name); }
   get(name) { return this.#tools.get(name); }
   toolNameForModel(name) { return this.#toolNamesByModel.get(name) ?? null; }
+  modelNameForTool(name) { return this.#modelNames.get(name) ?? name; }
   names() { return [...this.#tools.keys()]; }
 
   availability(tool, ctx = {}) {

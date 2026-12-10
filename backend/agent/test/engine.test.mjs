@@ -163,6 +163,26 @@ test('model errors: retryable ones are retried, others fail with a safe code', a
   assert.ok(!JSON.stringify(t3.error).includes('AIzaSy'));
 });
 
+test('model failures after a completed side effect are not retried', async () => {
+  const action = counterTool();
+  const ctx = makeEngine({
+    script: [
+      { calls: [{ name: 'do_action', args: { target: 'owner-approved target' } }] },
+      new AgentError('MODEL_UNAVAILABLE', 'provider unavailable', { retryable: true }),
+      { text: 'must not run' },
+    ],
+    tools: [action],
+  });
+  let task = await runTask(ctx);
+  const approval = await ctx.engine.resolveApproval({ approvalId: task.pendingApprovalId, userId: 'owner', decision: 'approve' });
+  await approval.resume();
+  task = await ctx.store.getTask(task.id);
+  assert.equal(action.runs, 1);
+  assert.equal(ctx.model.seen.length, 2, 'the second model call is made once, without retrying its failure');
+  assert.equal(task.status, 'failed');
+  assert.equal(task.error.code, 'MODEL_UNAVAILABLE');
+});
+
 test('malformed tool calls are retried a limited number of times', async () => {
   const ok = makeEngine({ script: [{ malformed: true }, { text: 'recovered' }] });
   assert.equal((await runTask(ok)).status, 'completed');
@@ -195,6 +215,25 @@ test('approval ACCEPTED: tool runs once, result verified, loop continues', async
   assert.equal(task.executions[0].verified, true);
   assert.ok(task.executions[0].approvalId);
   assert.deepEqual(task.result.unverifiedActions, []);
+});
+
+test('duplicate side-effecting calls in one task execute only once', async () => {
+  const action = counterTool('do_action', { permission: 'auto' });
+  const ctx = makeEngine({
+    script: [
+      { calls: [
+        { name: 'do_action', args: { target: 'same target' } },
+        { name: 'do_action', args: { target: 'same target' } },
+      ] },
+      { text: 'The repeated action was blocked.' },
+    ],
+    tools: [action],
+  });
+  const task = await runTask(ctx);
+  assert.equal(action.runs, 1);
+  assert.deepEqual(task.executions.map((execution) => execution.status), ['succeeded', 'rejected']);
+  assert.equal(task.executions[1].error.code, 'DUPLICATE_ACTION_BLOCKED');
+  assert.equal((await ctx.engine.view(task))._internal, undefined);
 });
 
 test('approval REJECTED: tool never runs and the model is told not to retry', async () => {

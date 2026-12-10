@@ -7,6 +7,7 @@ import { redact, redactDeep } from './redact.mjs';
 import { evaluate } from './policy.mjs';
 import { buildAgentSystemPrompt } from './prompt.mjs';
 import { generate as geminiGenerate, DEFAULT_MODEL } from './gemini.mjs';
+import { routeFastCommand } from './fast-router.mjs';
 
 export const DEFAULT_CONFIG = Object.freeze({
   maxSteps: 8,            // model calls per task
@@ -65,7 +66,11 @@ export class AgentEngine {
       createdAt: t, updatedAt: t, startedAt: null, finishedAt: null,
       progress: { phase: 'queued', modelCalls: 0, maxSteps: this.cfg.maxSteps },
       events: [], executions: [], pendingApprovalId: null, result: null, error: null,
-      _internal: { systemInstruction, contents, queue: [], responseParts: [], modelCalls: 0, malformed: 0 },
+      _internal: {
+        systemInstruction, contents, queue: [], responseParts: [], modelCalls: 0, malformed: 0,
+        fastRoute: this.registry.has('android.open_app') ? routeFastCommand(clean) : null,
+        actionFingerprints: [],
+      },
     };
     await this.store.createTask(task);
     this.#event(task, 'task', 'Task created');
@@ -145,6 +150,21 @@ export class AgentEngine {
       task.status = 'running';
       task.startedAt ??= iso(this.now());
       await this.store.saveTask(task);
+      if (st.fastRoute) {
+        const tool = this.registry.get(st.fastRoute.tool);
+        const availability = this.registry.availability(tool, this.#toolContext(task));
+        if (availability.available) {
+          st.queue.push({
+            callId: `${task.id.slice(0, 8)}-fast-0`,
+            name: st.fastRoute.tool,
+            modelName: this.registry.modelNameForTool(st.fastRoute.tool),
+            args: st.fastRoute.args,
+          });
+          this.#event(task, 'router', 'Recognized a clear single-step app launch request');
+        } else {
+          st.fastRoute = null;
+        }
+      }
 
       for (;;) {
         const stop = this.#checkpoint(h, deadline);
@@ -154,6 +174,9 @@ export class AgentEngine {
           const outcome = await this.#processQueue(task, h, deadline);
           if (outcome === 'awaiting_approval') return task;
           if (outcome === 'cancelled' || outcome === 'timed_out') return await this.#finishStopped(task, outcome);
+          if (st.fastRoute) {
+            return await this.#finish(task, 'completed', { result: { text: fastRouteResponse(st.fastRoute.args.app_name, st.responseParts[0]?.functionResponse?.response) } });
+          }
         }
         // Commit buffered observations as ONE user turn once every call of the model turn is answered.
         // (Also covers rejection/expiry, where resolveApproval answers the last pending call itself.)
@@ -218,12 +241,18 @@ export class AgentEngine {
           apiKey: this.env.GEMINI_API_KEY, model: this.env.GEMINI_MODEL || DEFAULT_MODEL,
           systemInstruction: st.systemInstruction, contents: st.contents, tools, fetchImpl: this.fetchImpl,
           timeoutMs: Math.min(this.cfg.modelTimeoutMs, remaining), signal: h.abort.signal,
+          allowFallback: !task.executions.some((execution) => execution.sideEffects),
         });
         if (h.cancelled) throw new AgentError('CANCELLED', 'The task was cancelled.');
+        if (resp.provider) {
+          task.progress = { ...task.progress, provider: resp.provider };
+          this.#event(task, 'model', `Using ${resp.provider}`);
+        }
         return resp;
       } catch (e) {
         if (h.cancelled) throw new AgentError('CANCELLED', 'The task was cancelled.');
-        if (e instanceof AgentError && e.retryable && attempt < this.cfg.modelRetries) {
+        const sideEffectAlreadyRan = task.executions.some((execution) => execution.sideEffects);
+        if (e instanceof AgentError && e.retryable && attempt < this.cfg.modelRetries && !sideEffectAlreadyRan) {
           this.#event(task, 'model', `AI service error (${e.code}); retrying`);
           await this.sleep(this.cfg.retryDelayMs * 2 ** attempt);
           continue;
@@ -267,6 +296,12 @@ export class AgentEngine {
         this.#event(task, 'policy', `Blocked ${call.name}: ${verdict.category}`);
         continue;
       }
+      const fingerprint = tool.sideEffects ? await sideEffectFingerprint(task.id, call.name, call.args) : null;
+      if (fingerprint && st.actionFingerprints.includes(fingerprint)) {
+        await this.#respond(task, call, failResult(call.name, 'DUPLICATE_ACTION_BLOCKED', 'EV blocked a repeated side-effecting action in this task. Review the earlier action before continuing.'), { status: 'rejected', sideEffects: true });
+        this.#event(task, 'policy', `Blocked duplicate side effect: ${call.name}`);
+        continue;
+      }
       if (verdict.decision === 'confirm' && !call.approved) {
         const approval = await this.#requestApproval(task, call, verdict);
         task.status = 'awaiting_approval';
@@ -279,6 +314,10 @@ export class AgentEngine {
 
       this.#progress(task, 'running_tool', call.name);
       this.#event(task, 'tool', `Running ${call.name}`);
+      if (fingerprint) {
+        st.actionFingerprints.push(fingerprint);
+        await this.store.saveTask(task);
+      }
       const startedAt = this.now();
       const result = await this.registry.execute(call.name, call.args, tctx);
       if (h.cancelled) return 'cancelled';
@@ -397,6 +436,39 @@ function pushMerged(contents, role, text) {
 
 function failResult(tool, code, message) {
   return { tool, ok: false, error: { code, message, retryable: false }, verified: null, data: null };
+}
+
+async function sideEffectFingerprint(taskId, toolName, args) {
+  const canonicalize = (value) => {
+    if (Array.isArray(value)) return value.map(canonicalize);
+    if (value && typeof value === 'object') {
+      return Object.fromEntries(Object.keys(value).sort().map((key) => [key, canonicalize(value[key])]));
+    }
+    return value;
+  };
+  const input = JSON.stringify([taskId, toolName, canonicalize(args)]);
+  const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(input));
+  return [...new Uint8Array(digest)].map((byte) => byte.toString(16).padStart(2, '0')).join('');
+}
+
+function fastRouteResponse(appName, response) {
+  const safeAppName = redact(appName, { numbers: true }).slice(0, 100);
+  if (response?.ok) {
+    return response.verified === true
+      ? `Opened "${safeAppName}".`
+      : `Android accepted the launch request for "${safeAppName}", but EV could not verify that the app finished opening.`;
+  }
+  const candidates = response?.untrusted_data?.candidates;
+  if (response?.error?.code === 'APP_AMBIGUOUS' && Array.isArray(candidates)) {
+    const names = candidates
+      .map((candidate) => typeof candidate?.name === 'string' ? redact(candidate.name, { numbers: true }).replace(/[\u0000-\u001f\u007f]/g, '').slice(0, 80) : '')
+      .filter(Boolean)
+      .slice(0, 5);
+    return names.length
+      ? `Which app did you mean? I found: ${names.join(', ')}.`
+      : 'More than one installed app matched. Please provide its exact name.';
+  }
+  return `I couldn't open the requested app: ${redact(response?.error?.message || 'The Android app launch did not complete.').slice(0, 200)}`;
 }
 
 function argsPreview(args, toolName) {

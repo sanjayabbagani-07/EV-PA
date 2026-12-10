@@ -7,6 +7,8 @@ import android.content.*;
 import android.content.pm.PackageManager;
 import android.net.Uri;
 import android.os.*;
+import android.database.Cursor;
+import android.provider.ContactsContract;
 import android.provider.Settings;
 import android.webkit.*;
 import android.graphics.Color;
@@ -26,7 +28,7 @@ import java.util.*;
 
 /** Thin, secure WebView shell with explicit, preview-only Android share handoff. */
 public final class MainActivity extends Activity {
-    private static final int AUDIO_REQUEST=41, WAKE_REQUEST=42, FILE_REQUEST=43;
+    private static final int AUDIO_REQUEST=41, WAKE_REQUEST=42, FILE_REQUEST=43, CONTACT_REQUEST=44;
     private WebView webView; private View loadStatus; private TextView loadMessage; private AdvancedIntelligenceBridge advancedBridge; private DeviceControlClient deviceControlClient; private PermissionRequest pendingPermissionRequest; private ValueCallback<Uri[]> fileCallback;
     private final Handler deviceHeartbeatHandler=new Handler(Looper.getMainLooper());
     private long lastDeviceStatusAt;
@@ -116,6 +118,7 @@ public final class MainActivity extends Activity {
         @JavascriptInterface public void enableWakeWord(){if(!isTrustedCurrentPage())return;runOnUiThread(MainActivity.this::requestWakePermissions);}
         @JavascriptInterface public void requestScreenCapture(){if(!isTrustedCurrentPage())return;advancedBridge.requestScreenCapture();}
         @JavascriptInterface public void chooseSourceFile(){if(!isTrustedCurrentPage())return;advancedBridge.chooseSourceFile();}
+        @JavascriptInterface public void chooseContactToCall(){if(!isTrustedCurrentPage())return;runOnUiThread(MainActivity.this::chooseContactForDialer);}
         @JavascriptInterface public void launchSafeIntent(String action){if(!isTrustedCurrentPage())return;advancedBridge.launchSafeIntent(action);}
         @JavascriptInterface public void disableWakeWord(){if(!isTrustedCurrentPage())return;runOnUiThread(MainActivity.this::stopWakeService);}
         @JavascriptInterface public void pairAndroidDevice(String code){if(!isTrustedCurrentPage()){dispatch("ev-android-pairing","{\"ok\":false,\"message\":\"Pairing is available only from EV's trusted HTTPS page.\"}");return;}if(deviceControlClient==null){dispatch("ev-android-pairing","{\"ok\":false,\"message\":\"Android device pairing is unavailable. Check the HTTPS backend URL in the build configuration.\"}");return;}deviceControlClient.pair(code==null?"":code);}
@@ -130,7 +133,29 @@ public final class MainActivity extends Activity {
         @JavascriptInterface public void openAppSettings(){if(!isTrustedCurrentPage())return;runOnUiThread(()->startActivity(new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,Uri.parse("package:"+getPackageName()))));}
         @JavascriptInterface public String nativeVersion(){return isTrustedCurrentPage()?"ev-android-0.5.2":"";}
     }
-    @Override protected void onActivityResult(int req,int result,Intent data){super.onActivityResult(req,result,data);if(req==AdvancedIntelligenceBridge.SCREEN_CAPTURE_REQUEST&&advancedBridge!=null){advancedBridge.screenResult(result==RESULT_OK);return;}if(req==1203&&advancedBridge!=null){advancedBridge.fileResult(result==RESULT_OK);return;}if(req==FILE_REQUEST&&fileCallback!=null){Uri[] r=WebChromeClient.FileChooserParams.parseResult(result,data);fileCallback.onReceiveValue(r);fileCallback=null;}}
+    private void chooseContactForDialer(){
+        Intent pick=new Intent(Intent.ACTION_PICK,ContactsContract.CommonDataKinds.Phone.CONTENT_URI);
+        try{startActivityForResult(pick,CONTACT_REQUEST);}catch(ActivityNotFoundException error){dispatch("ev-contact-call-status","No Android contacts picker is available.");}
+    }
+    private void confirmContactForDialer(Uri contactUri){
+        String name=null,number=null;
+        try(Cursor cursor=getContentResolver().query(contactUri,new String[]{ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME,ContactsContract.CommonDataKinds.Phone.NUMBER},null,null,null)){
+            if(cursor!=null&&cursor.moveToFirst()){name=cursor.getString(0);number=cursor.getString(1);}
+        }catch(Exception error){dispatch("ev-contact-call-status","Android could not read the selected contact. No call was started.");return;}
+        if(number==null||number.trim().isEmpty()){dispatch("ev-contact-call-status","The selected contact has no phone number. No call was started.");return;}
+        final String selectedNumber=number.trim();
+        String cleanedName=name==null?"":name.replaceAll("[\\p{Cntrl}]"," ").replaceAll("\\s+"," ").trim();
+        if(cleanedName.length()>80)cleanedName=cleanedName.substring(0,80);
+        String label=cleanedName.isEmpty()?"this contact":cleanedName;
+        new AlertDialog.Builder(this).setTitle("Confirm call")
+            .setMessage("Open the phone dialer for "+label+" ("+selectedNumber+")? EV will not place the call.")
+            .setNegativeButton("Cancel",(dialog,which)->dispatch("ev-contact-call-status","Call cancelled. No call was started."))
+            .setPositiveButton("Open dialer",(dialog,which)->{
+                try{startActivity(new Intent(Intent.ACTION_DIAL,Uri.fromParts("tel",selectedNumber,null)));dispatch("ev-contact-call-status","The dialer opened. Review the number and tap Call there if you want to proceed.");}
+                catch(ActivityNotFoundException error){dispatch("ev-contact-call-status","No phone dialer is available. No call was started.");}
+            }).show();
+    }
+    @Override protected void onActivityResult(int req,int result,Intent data){super.onActivityResult(req,result,data);if(req==AdvancedIntelligenceBridge.SCREEN_CAPTURE_REQUEST&&advancedBridge!=null){advancedBridge.screenResult(result==RESULT_OK);return;}if(req==1203&&advancedBridge!=null){advancedBridge.fileResult(result==RESULT_OK);return;}if(req==CONTACT_REQUEST){if(result==RESULT_OK&&data!=null&&data.getData()!=null)confirmContactForDialer(data.getData());else dispatch("ev-contact-call-status","Contact selection cancelled. No call was started.");return;}if(req==FILE_REQUEST&&fileCallback!=null){Uri[] r=WebChromeClient.FileChooserParams.parseResult(result,data);fileCallback.onReceiveValue(r);fileCallback=null;}}
     @Override public void onRequestPermissionsResult(int c,String[] p,int[] r){super.onRequestPermissionsResult(c,p,r);if(c==AUDIO_REQUEST&&pendingPermissionRequest!=null){if(hasRecordAudioPermission()&&isTrustedOrigin(pendingPermissionRequest.getOrigin())&&isTrustedCurrentPage())pendingPermissionRequest.grant(new String[]{PermissionRequest.RESOURCE_AUDIO_CAPTURE});else pendingPermissionRequest.deny();pendingPermissionRequest=null;}else if(c==WAKE_REQUEST&&hasRecordAudioPermission()&&hasNotificationPermission())startWakeService();else if(c==WAKE_REQUEST&&webView!=null)webView.evaluateJavascript("document.getElementById('wake-word-toggle')?.click();document.getElementById('wake-word-toggle')&&(document.getElementById('wake-word-toggle').checked=false);",null);}
     @Override public void onBackPressed(){if(webView!=null&&webView.canGoBack())webView.goBack();else super.onBackPressed();}
     @Override protected void onDestroy(){deviceHeartbeatHandler.removeCallbacksAndMessages(null);if(deviceControlClient!=null)deviceControlClient.close();if(fileCallback!=null)fileCallback.onReceiveValue(null);if(webView!=null){webView.removeJavascriptInterface("EVNative");webView.removeJavascriptInterface("EVAdvanced");webView.destroy();}super.onDestroy();}

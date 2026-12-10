@@ -42,7 +42,42 @@ document.addEventListener("DOMContentLoaded", () => {
     const androidAgentApproval = document.getElementById("android-agent-approval");
     const personalMemoryStatus = document.getElementById("personal-memory-status");
     const personalMemoryList = document.getElementById("personal-memory-list");
+    const agentProviderStatus = document.getElementById("agent-provider-status");
+    const agentProviderTests = document.getElementById("agent-provider-tests");
+    const agentTaskHistory = document.getElementById("agent-task-history");
+    const agentTaskHistoryRefresh = document.getElementById("agent-task-history-refresh");
+    const floatingTask = document.getElementById("ev-floating-task");
+    const floatingTaskStatus = document.getElementById("ev-floating-task-status");
+    const floatingTaskText = document.getElementById("ev-floating-task-text");
+    const floatingTaskProgress = document.getElementById("ev-floating-task-progress");
+    const floatingTaskCancel = document.getElementById("ev-floating-task-cancel");
+    const taskPreviewDialog = document.getElementById("ev-agent-task-preview");
+    const taskPreviewText = document.getElementById("ev-agent-task-preview-text");
+    const contactCallButton = document.getElementById("ev-contact-call");
+    const contactCallStatus = document.getElementById("ev-contact-call-status");
+    const routineForm = document.getElementById("ev-routine-form");
+    const routineStatus = document.getElementById("ev-routine-status");
+    const routineList = document.getElementById("ev-routine-list");
     const conversationStorageStatus = document.getElementById("conversation-storage-status");
+    const onboarding = document.getElementById("ev-onboarding");
+    const ONBOARDING_KEY = "ev.onboarding.completed.v1";
+    let floatingTaskId = null;
+    if (onboarding) {
+        try { onboarding.hidden = localStorage.getItem(ONBOARDING_KEY) === "1"; }
+        catch (error) { onboarding.hidden = false; }
+    }
+    function dismissOnboarding() {
+        if (onboarding) onboarding.hidden = true;
+        try { localStorage.setItem(ONBOARDING_KEY, "1"); }
+        catch (error) { console.warn("[EV] Setup guide preference could not be saved."); }
+    }
+    document.getElementById("ev-onboarding-dismiss")?.addEventListener("click", dismissOnboarding);
+    document.getElementById("ev-onboarding-done")?.addEventListener("click", dismissOnboarding);
+    document.getElementById("ev-onboarding-settings")?.addEventListener("click", () => {
+        dismissOnboarding();
+        document.querySelector(".menu-button")?.click();
+        settingsToggle?.click();
+    });
     function setAndroidAccessibilityStatus(device) {
         if (!androidAccessibilityStatus) return;
         if (!device) {
@@ -373,6 +408,7 @@ document.addEventListener("DOMContentLoaded", () => {
             messageInput.disabled = false;
             sendButton.disabled = false;
             if (!voiceConversationActive) messageInput.focus();
+            loadAgentTaskHistory();
         }
     }
 
@@ -507,6 +543,300 @@ document.addEventListener("DOMContentLoaded", () => {
         }
     }
 
+    async function loadAgentProviderStatus() {
+        if (!androidOwnerToken || !agentProviderStatus) return;
+        try {
+            const data = await androidAgentRequest("/status", { token: androidOwnerToken });
+            const model = data.model || {};
+            const configured = (model.providers || []).filter((provider) => provider.configured);
+            const names = configured.map((provider) => `${provider.name} (${provider.model})`);
+            const fallbackNames = (model.fallbacks || []).filter((name) =>
+                configured.some((provider) => provider.name === name)
+            );
+            agentProviderStatus.textContent = names.length
+                ? `${model.configured ? "Agent route configured" : "Selected agent route is not configured"} · primary: ${model.provider || "gemini"} · available: ${names.join(", ")}.${fallbackNames.length ? ` Fallbacks: ${fallbackNames.join(" → ")}.` : ""} Tool calling and explicit image analysis are available when supported by the selected model; streaming is not supported.`
+                : "No model provider is configured on the backend.";
+            agentProviderTests?.replaceChildren();
+            for (const provider of configured) {
+                const button = document.createElement("button");
+                button.type = "button";
+                button.className = "api-key-clear";
+                button.textContent = `Test ${provider.name}`;
+                button.addEventListener("click", async () => {
+                    button.disabled = true;
+                    agentProviderStatus.textContent = `Checking ${provider.name} connection…`;
+                    try {
+                        const result = await androidAgentRequest("/providers/test", {
+                            method: "POST",
+                            token: androidOwnerToken,
+                            body: { provider: provider.name },
+                            timeoutMs: 18000
+                        });
+                        agentProviderStatus.textContent = `${result.test.provider} connection succeeded in ${result.test.elapsedMs} ms.`;
+                    } catch (error) {
+                        agentProviderStatus.textContent = `${provider.name} connection check failed: ${error.message}`;
+                    } finally {
+                        button.disabled = false;
+                    }
+                });
+                agentProviderTests?.appendChild(button);
+            }
+        } catch (error) {
+            agentProviderStatus.textContent = error.message || "Provider status could not be loaded.";
+        }
+    }
+
+    async function prepareVisionImage(file) {
+        const supported = new Set(["image/jpeg", "image/png", "image/webp"]);
+        if (!supported.has(file.type) || file.size > 20 * 1024 * 1024) {
+            throw new Error("Choose a JPEG, PNG, or WebP image smaller than 20 MB.");
+        }
+        const url = URL.createObjectURL(file);
+        try {
+            const image = await new Promise((resolve, reject) => {
+                const element = new Image();
+                element.onload = () => resolve(element);
+                element.onerror = () => reject(new Error("EV could not read that image."));
+                element.src = url;
+            });
+            if (!image.naturalWidth || !image.naturalHeight || image.naturalWidth > 12000 || image.naturalHeight > 12000) {
+                throw new Error("The selected image has unsupported dimensions.");
+            }
+            for (const size of [1280, 960, 720]) {
+                const scale = Math.min(1, size / Math.max(image.naturalWidth, image.naturalHeight));
+                const canvas = document.createElement("canvas");
+                canvas.width = Math.max(1, Math.round(image.naturalWidth * scale));
+                canvas.height = Math.max(1, Math.round(image.naturalHeight * scale));
+                canvas.getContext("2d", { alpha: false }).drawImage(image, 0, 0, canvas.width, canvas.height);
+                const blob = await new Promise((resolve) => canvas.toBlob(resolve, "image/jpeg", 0.78));
+                if (!blob) continue;
+                if (blob.size <= 1_000_000) {
+                    const dataUrl = await new Promise((resolve, reject) => {
+                        const reader = new FileReader();
+                        reader.onerror = () => reject(new Error("EV could not encode the selected image."));
+                        reader.onload = () => resolve(reader.result);
+                        reader.readAsDataURL(blob);
+                    });
+                    return { mimeType: "image/jpeg", imageData: String(dataUrl).split(",", 2)[1] };
+                }
+            }
+            throw new Error("That image is too detailed to prepare under the 1 MB upload limit.");
+        } finally {
+            URL.revokeObjectURL(url);
+        }
+    }
+
+    window.addEventListener("ev-vision-request", async (event) => {
+        const file = event.detail?.file;
+        const prompt = String(event.detail?.prompt || "Describe the visible contents of this image.").slice(0, 1000);
+        const publish = (message, text = "") => window.dispatchEvent(new CustomEvent("ev-vision-result", { detail: { message, text } }));
+        if (!file) return;
+        if (!androidOwnerToken) {
+            publish("Sign in with the EV owner passphrase in Settings before requesting image analysis.");
+            return;
+        }
+        publish("Preparing the selected image. It will be sent to the configured model provider; EV will not save it.");
+        try {
+            const image = await prepareVisionImage(file);
+            const result = await androidAgentRequest("/vision", {
+                method: "POST",
+                token: androidOwnerToken,
+                body: { prompt, ...image },
+                timeoutMs: 45000
+            });
+            publish(`Analysis complete via ${result.analysis.provider}. Not saved to task history.`, result.analysis.text);
+        } catch (error) {
+            publish(error.message || "Image analysis failed.");
+        }
+    });
+
+    async function loadAgentTaskHistory() {
+        if (!androidOwnerToken || !agentTaskHistory) return;
+        agentTaskHistory.textContent = "Loading recent tasks…";
+        try {
+            const data = await androidAgentRequest("/tasks", { token: androidOwnerToken });
+            const tasks = Array.isArray(data.tasks) ? data.tasks : [];
+            if (!tasks.length) {
+                agentTaskHistory.textContent = "No agent tasks have been recorded.";
+                if (floatingTask) floatingTask.hidden = true;
+                return;
+            }
+            const latest = tasks.find((task) => !["completed", "failed", "cancelled", "timed_out"].includes(task.status)) || tasks[0];
+            floatingTaskId = latest.id;
+            if (floatingTask) floatingTask.hidden = false;
+            if (floatingTaskStatus) floatingTaskStatus.textContent = latest.status.replaceAll("_", " ");
+            if (floatingTaskText) floatingTaskText.textContent = latest.text || "Agent task";
+            if (floatingTaskProgress) floatingTaskProgress.textContent = `${latest.progress?.phase || latest.status}${latest.progress?.provider ? ` · ${latest.progress.provider}` : ""}`;
+            if (floatingTaskCancel) floatingTaskCancel.hidden = ["completed", "failed", "cancelled", "timed_out"].includes(latest.status);
+            agentTaskHistory.replaceChildren();
+            for (const task of tasks) {
+                const row = document.createElement("div");
+                row.className = "android-device-row";
+                const copy = document.createElement("div");
+                copy.className = "agent-task-history-copy";
+                const summary = document.createElement("span");
+                summary.textContent = `${task.status} · ${task.text || "Agent task"}${task.createdAt ? ` · ${new Date(task.createdAt).toLocaleString()}` : ""}`;
+                copy.appendChild(summary);
+                row.appendChild(copy);
+                const actions = document.createElement("div");
+                actions.className = "api-key-actions";
+                const review = document.createElement("button");
+                review.type = "button";
+                review.className = "api-key-clear";
+                review.textContent = "Review progress";
+                review.addEventListener("click", async () => {
+                    review.disabled = true;
+                    try {
+                        const detail = await androidAgentRequest(`/tasks/${encodeURIComponent(task.id)}`, { token: androidOwnerToken });
+                        const events = (detail.task?.events || []).map((event) => `${event.kind}: ${event.message}`);
+                        const output = document.createElement("p");
+                        output.className = "api-key-status";
+                        output.textContent = events.length ? events.join("\n") : "No progress events were recorded.";
+                        copy.querySelector(".agent-task-history-detail")?.remove();
+                        output.classList.add("agent-task-history-detail");
+                        copy.appendChild(output);
+                    } catch (error) {
+                        summary.textContent = error.message || "Task progress could not be loaded.";
+                    } finally {
+                        review.disabled = false;
+                    }
+                });
+                actions.appendChild(review);
+                if (!["completed", "failed", "cancelled", "timed_out"].includes(task.status)) {
+                    const cancel = document.createElement("button");
+                    cancel.type = "button";
+                    cancel.className = "api-key-clear";
+                    cancel.textContent = "Cancel";
+                    cancel.addEventListener("click", async () => {
+                        cancel.disabled = true;
+                        try {
+                            await androidAgentRequest(`/tasks/${encodeURIComponent(task.id)}/cancel`, {
+                                method: "POST",
+                                token: androidOwnerToken
+                            });
+                            await loadAgentTaskHistory();
+                        } catch (error) {
+                            summary.textContent = error.message || "Task cancellation failed.";
+                            cancel.disabled = false;
+                        }
+                    });
+                    actions.appendChild(cancel);
+                }
+                row.appendChild(actions);
+                agentTaskHistory.appendChild(row);
+            }
+        } catch (error) {
+            agentTaskHistory.textContent = error.message || "Task history could not be loaded.";
+        }
+    }
+
+    async function loadAgentRoutines() {
+        if (!androidOwnerToken || !routineList || !routineStatus) return;
+        routineStatus.textContent = "Loading saved routines…";
+        try {
+            const { routines, persistence } = await androidAgentRequest("/routines", { token: androidOwnerToken });
+            routineList.replaceChildren();
+            if (!routines?.length) {
+                routineStatus.textContent = persistence?.durable
+                    ? "No routines saved."
+                    : "No routines saved. Routine storage is temporary until the backend is configured with PostgreSQL.";
+                return;
+            }
+            routineStatus.textContent = persistence?.durable
+                ? "Scheduled tasks run through EV's existing agent and approval workflow."
+                : "Temporary routine storage: records are lost on backend restart. Configure PostgreSQL for persistence.";
+            for (const routine of routines) {
+                const row = document.createElement("section");
+                row.className = "android-device-row ev-routine-row";
+                const title = document.createElement("strong");
+                title.textContent = `${routine.name} · ${String(routine.status).replaceAll("_", " ")}`;
+                const details = document.createElement("p");
+                details.textContent = `${routine.text} · Next: ${routine.nextRunAt ? new Date(routine.nextRunAt).toLocaleString() : "not scheduled"}`;
+                row.append(title, details);
+                const actions = document.createElement("div");
+                actions.className = "api-key-actions";
+                const runIsActive = (routine.runs || []).some((run) =>
+                    ["starting", "queued", "running", "awaiting_approval"].includes(run.status)
+                );
+                const addControl = (label, action, confirmation = "") => {
+                    const button = document.createElement("button");
+                    button.type = "button";
+                    button.className = "api-key-clear";
+                    button.textContent = label;
+                    button.addEventListener("click", async () => {
+                        if (confirmation && !window.confirm(confirmation)) return;
+                        button.disabled = true;
+                        try {
+                            await androidAgentRequest(action === "delete"
+                                ? `/routines/${encodeURIComponent(routine.id)}`
+                                : `/routines/${encodeURIComponent(routine.id)}/${action}`, {
+                                method: action === "delete" ? "DELETE" : "POST",
+                                token: androidOwnerToken,
+                                ...(action === "delete" ? {} : { body: {} })
+                            });
+                            await loadAgentRoutines();
+                        } catch (error) {
+                            routineStatus.textContent = error.message || "Routine update failed.";
+                            button.disabled = false;
+                        }
+                    });
+                    actions.appendChild(button);
+                };
+                if (routine.status === "active") addControl("Pause", "pause");
+                if (routine.status === "paused") addControl("Resume", "resume");
+                if (routine.status !== "cancelled" && (routine.status === "active" || routine.status === "paused" || runIsActive)) {
+                    addControl("Cancel", "cancel");
+                }
+                if (!runIsActive && ["completed", "cancelled"].includes(routine.status)) {
+                    addControl("Delete history", "delete", "Delete this routine and its execution history?");
+                }
+                if (actions.childElementCount) row.appendChild(actions);
+                const runs = (routine.runs || []).slice(-3).reverse();
+                if (runs.length) {
+                    const history = document.createElement("small");
+                    history.textContent = `Recent runs: ${runs.map((run) => `${run.status}${run.startedAt ? ` · ${new Date(run.startedAt).toLocaleString()}` : ""}`).join(" | ")}`;
+                    row.appendChild(history);
+                }
+                routineList.appendChild(row);
+            }
+        } catch (error) {
+            routineStatus.textContent = error.message || "Routine history could not be loaded.";
+        }
+    }
+
+    routineForm?.addEventListener("submit", async (event) => {
+        event.preventDefault();
+        if (!androidOwnerToken) {
+            routineStatus.textContent = "Sign in with the EV owner passphrase before creating a routine.";
+            return;
+        }
+        const name = document.getElementById("ev-routine-name")?.value.trim() || "";
+        const text = document.getElementById("ev-routine-task")?.value.trim() || "";
+        const runAtValue = document.getElementById("ev-routine-time")?.value || "";
+        const runAtMs = Date.parse(runAtValue);
+        const repeatIntervalMs = Number(document.getElementById("ev-routine-repeat")?.value || 0);
+        if (!name || !text || !Number.isFinite(runAtMs)) {
+            routineStatus.textContent = "Enter a routine name, task, and valid first run time.";
+            return;
+        }
+        const submit = routineForm.querySelector('button[type="submit"]');
+        if (submit) submit.disabled = true;
+        routineStatus.textContent = "Saving routine…";
+        try {
+            await androidAgentRequest("/routines", {
+                method: "POST", token: androidOwnerToken,
+                body: { name, text, runAt: new Date(runAtMs).toISOString(), repeatIntervalMs }
+            });
+            routineForm.reset();
+            routineStatus.textContent = "Routine saved. The server will start it at the scheduled time; consequential actions still wait for approval.";
+            await loadAgentRoutines();
+        } catch (error) {
+            routineStatus.textContent = error.message || "Routine could not be saved.";
+        } finally {
+            if (submit) submit.disabled = false;
+        }
+    });
+
     function refreshAndroidCompanion() {
         if (!window.EVNative?.refreshAndroidDeviceStatus) {
             setAndroidDeviceStatus("Open EV in the Android companion to check its device connection.");
@@ -536,6 +866,7 @@ document.addEventListener("DOMContentLoaded", () => {
                 return;
             }
             await loadPersonalMemories();
+            await Promise.all([loadAgentProviderStatus(), loadAgentTaskHistory(), loadAgentRoutines()]);
             try {
                 await syncCurrentConversation();
                 setAndroidDeviceStatus("Signed in. This owner session stays in page memory only.");
@@ -597,6 +928,14 @@ document.addEventListener("DOMContentLoaded", () => {
 
     function renderAndroidAgentTask(task) {
         if (!androidAgentStatus) return;
+        if (task?.id) {
+            floatingTaskId = task.id;
+            if (floatingTask) floatingTask.hidden = false;
+            if (floatingTaskStatus) floatingTaskStatus.textContent = String(task.status || "unknown").replaceAll("_", " ");
+            if (floatingTaskText) floatingTaskText.textContent = task.text || "Agent task";
+            if (floatingTaskProgress) floatingTaskProgress.textContent = `${task.progress?.phase || task.status || "queued"}${task.progress?.provider ? ` · ${task.progress.provider}` : ""}`;
+            if (floatingTaskCancel) floatingTaskCancel.hidden = ["completed", "failed", "cancelled", "timed_out"].includes(task.status);
+        }
         androidAgentApproval?.replaceChildren();
         if (androidAgentApproval) androidAgentApproval.hidden = true;
         if (task?.status === "awaiting_approval" && task.pendingApproval) {
@@ -637,14 +976,18 @@ document.addEventListener("DOMContentLoaded", () => {
                 timeoutMs: 70000
             });
             renderAndroidAgentTask(data.task);
+            loadAgentTaskHistory();
+            if (data.task?.id && !["completed", "failed", "cancelled", "timed_out", "awaiting_approval"].includes(data.task.status)) {
+                monitorAndroidAgentTask(data.task.id);
+            }
         } catch (error) {
             if (androidAgentStatus) androidAgentStatus.textContent = error.message;
             androidAgentApproval?.querySelectorAll("button").forEach((button) => { button.disabled = false; });
         }
     }
 
-    async function runAndroidAgentTask() {
-        const text = androidAgentCommand?.value.trim() || "";
+    async function runAndroidAgentTask(textOverride) {
+        const text = typeof textOverride === "string" ? textOverride.trim() : androidAgentCommand?.value.trim() || "";
         if (!androidOwnerToken) {
             if (androidAgentStatus) androidAgentStatus.textContent = "Sign in with the EV owner passphrase before running Android tasks.";
             androidOwnerPassphrase?.focus();
@@ -663,16 +1006,52 @@ document.addEventListener("DOMContentLoaded", () => {
             const data = await androidAgentRequest("/tasks", {
                 method: "POST",
                 token: androidOwnerToken,
-                body: { text, wait: true },
-                timeoutMs: 70000
+                body: { text, wait: false }
             });
             if (androidAgentCommand) androidAgentCommand.value = "";
             renderAndroidAgentTask(data.task);
+            loadAgentTaskHistory();
+            if (data.task?.id) monitorAndroidAgentTask(data.task.id);
         } catch (error) {
             if (androidAgentStatus) androidAgentStatus.textContent = error.message;
         } finally {
             androidAgentRunButton.disabled = false;
         }
+    }
+
+    let androidAgentMonitorId = 0;
+    async function monitorAndroidAgentTask(taskId) {
+        const monitorId = ++androidAgentMonitorId;
+        while (androidOwnerToken && monitorId === androidAgentMonitorId) {
+            try {
+                const data = await androidAgentRequest(`/tasks/${encodeURIComponent(taskId)}`, { token: androidOwnerToken });
+                renderAndroidAgentTask(data.task);
+                if (["completed", "failed", "cancelled", "timed_out", "awaiting_approval"].includes(data.task?.status)) {
+                    loadAgentTaskHistory();
+                    return;
+                }
+            } catch (error) {
+                if (androidAgentStatus) androidAgentStatus.textContent = error.message || "Task progress could not be refreshed.";
+                return;
+            }
+            await new Promise((resolve) => window.setTimeout(resolve, 1200));
+        }
+    }
+
+    function openAndroidTaskPreview() {
+        if (!taskPreviewDialog || !taskPreviewText) {
+            runAndroidAgentTask();
+            return;
+        }
+        const text = androidAgentCommand?.value.trim() || "";
+        if (!text) {
+            if (androidAgentStatus) androidAgentStatus.textContent = "Enter an instruction for the paired Android phone.";
+            androidAgentCommand?.focus();
+            return;
+        }
+        taskPreviewText.value = text;
+        taskPreviewDialog.showModal();
+        taskPreviewText.focus();
     }
 
     async function checkBackendStatus() {
@@ -1874,9 +2253,53 @@ async function startNewConversation() {
         if (window.EVNative?.openAccessibilitySettings) window.EVNative.openAccessibilitySettings();
         else setAndroidAccessibilityStatus(null);
     });
-    androidAgentRunButton?.addEventListener("click", runAndroidAgentTask);
+    androidAgentRunButton?.addEventListener("click", openAndroidTaskPreview);
+    document.getElementById("ev-agent-task-preview-start")?.addEventListener("click", () => {
+        const text = taskPreviewText?.value.trim() || "";
+        taskPreviewDialog?.close();
+        runAndroidAgentTask(text);
+    });
+    agentTaskHistoryRefresh?.addEventListener("click", loadAgentTaskHistory);
     androidAgentCommand?.addEventListener("keydown", (event) => {
-        if (event.key === "Enter" && (event.ctrlKey || event.metaKey)) { event.preventDefault(); runAndroidAgentTask(); }
+        if (event.key === "Enter" && (event.ctrlKey || event.metaKey)) { event.preventDefault(); openAndroidTaskPreview(); }
+    });
+    document.getElementById("ev-floating-task-cancel")?.addEventListener("click", async () => {
+        if (!androidOwnerToken || !floatingTaskId || !window.confirm("Cancel this EV agent task? Completed actions cannot be undone.")) return;
+        const button = floatingTaskCancel;
+        if (button) button.disabled = true;
+        try {
+            const result = await androidAgentRequest(`/tasks/${encodeURIComponent(floatingTaskId)}/cancel`, {
+                method: "POST", token: androidOwnerToken
+            });
+            renderAndroidAgentTask(result.task);
+            loadAgentTaskHistory();
+        } catch (error) {
+            if (floatingTaskProgress) floatingTaskProgress.textContent = error.message || "Task cancellation failed.";
+        } finally {
+            if (button) button.disabled = false;
+        }
+    });
+    document.getElementById("ev-floating-task-review")?.addEventListener("click", async () => {
+        if (!androidOwnerToken || !floatingTaskId) return;
+        try {
+            const result = await androidAgentRequest(`/tasks/${encodeURIComponent(floatingTaskId)}`, { token: androidOwnerToken });
+            const events = (result.task?.events || []).map((event) => `${event.kind}: ${event.message}`).slice(-8);
+            if (floatingTaskProgress) floatingTaskProgress.textContent = events.join(" · ") || "No progress events were recorded.";
+            if (floatingTask) floatingTask.open = true;
+        } catch (error) {
+            if (floatingTaskProgress) floatingTaskProgress.textContent = error.message || "Task progress could not be loaded.";
+        }
+    });
+    contactCallButton?.addEventListener("click", () => {
+        if (!window.EVNative?.chooseContactToCall) {
+            if (contactCallStatus) contactCallStatus.textContent = "Open Settings in the EV Android companion to use the private contact picker.";
+            return;
+        }
+        if (contactCallStatus) contactCallStatus.textContent = "Choose a contact in Android, then confirm to open its number in the dialer. EV will not place the call.";
+        window.EVNative.chooseContactToCall();
+    });
+    window.addEventListener("ev-contact-call-status", (event) => {
+        if (contactCallStatus) contactCallStatus.textContent = String(event.detail || "Contact calling flow updated.");
     });
     androidPairingCode?.addEventListener("keydown", (event) => {
         if (event.key === "Enter") { event.preventDefault(); pairAndroidCompanion(); }
