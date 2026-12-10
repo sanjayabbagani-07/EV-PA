@@ -40,12 +40,21 @@
     label = document.createElement("p"); label.className = "ev-state"; label.textContent = "STANDBY";
     orb.insertAdjacentElement("afterend", label);
   }
-  const STATE_TXT = { standby: "STANDBY", listening: "LISTENING", thinking: "PROCESSING", speaking: "SPEAKING" };
+  const STATE_TXT = {
+    standby: "STANDBY",
+    listening: "LISTENING",
+    thinking: "THINKING",
+    speaking: "SPEAKING",
+    approval: "AWAITING APPROVAL",
+    executing: "EXECUTING"
+  };
   function evState() {
     const v = window.kalkiVoiceState || {};
     if (window.speechSynthesis && speechSynthesis.speaking) return "speaking";
     if (v.listening) return "listening";
     if (v.processing || window.kalkiAssistantState === "solving") return "thinking";
+    if (window.kalkiAssistantState === "approval") return "approval";
+    if (window.kalkiAssistantState === "executing") return "executing";
     return "standby";
   }
   function drawReactor(t, st) {
@@ -82,6 +91,7 @@
     if (!RM) drawBg();
     if (rc && rc.offsetParent !== null) {
       const st = evState(); drawReactor(ts / 1000, st);
+      document.body.dataset.state = st;
       if (label && label.textContent !== STATE_TXT[st]) label.textContent = STATE_TXT[st];
     }
   }
@@ -92,21 +102,15 @@
   const clear = $("#clear-btn");
   if (clear) {
     const c = document.createElement("div"); c.className = "ev-clock"; c.setAttribute("aria-hidden", "true");
+    const time = document.createTextNode("");
+    const date = document.createElement("small");
+    c.append(time, date);
     clear.parentNode.insertBefore(c, clear);
-    const tick = () => { const d = new Date(); c.innerHTML = d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }) + "<small>" + d.toLocaleDateString([], { weekday: "short", day: "numeric", month: "short" }) + "</small>"; };
+    const tick = () => {
+      const d = new Date();
+      time.nodeValue = d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+      date.textContent = d.toLocaleDateString([], { weekday: "short", day: "numeric", month: "short" });
+    };
     tick(); setInterval(tick, 20000);
-  }
-
-  /* ---- boot sequence (once per session, tap to skip) ---- */
-  let booted = false; try { booted = !!sessionStorage.getItem("ev_booted"); } catch {}
-  if (!booted && !RM) {
-    const b = document.createElement("div"); b.id = "ev-boot"; b.setAttribute("role", "status");
-    b.innerHTML = '<div class="ev-boot-box"><div class="ev-boot-title">EV</div><pre id="ev-boot-log"></pre><small>TAP TO SKIP</small></div>';
-    document.body.appendChild(b);
-    const lines = ["EV CORE // BOOT SEQUENCE", "LINKING NEURAL INTERFACE .......... OK", "LOADING VOICE MODULES ............. OK", "CALIBRATING WEB-SHOOTERS .......... OK", "ALL SYSTEMS NOMINAL. WELCOME BACK."];
-    let i = 0;
-    const done = () => { if (!b.isConnected) return; b.style.opacity = "0"; setTimeout(() => b.remove(), 520); try { sessionStorage.setItem("ev_booted", "1"); } catch {} };
-    const step = () => { if (!b.isConnected) return; const log = $("#ev-boot-log"); if (i < lines.length) { log.textContent += lines[i++] + "\n"; setTimeout(step, 340); } else setTimeout(done, 450); };
-    b.addEventListener("click", done); step();
   }
 } catch (e) { console.warn("EV theme:", e); } })();

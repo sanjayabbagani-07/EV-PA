@@ -308,6 +308,7 @@ document.addEventListener("DOMContentLoaded", () => {
         if (approval) {
             approval.replaceChildren();
             if (task.status === "awaiting_approval" && task.pendingApproval) {
+                publishKalkiAssistantState("approval");
                 const prompt = document.createElement("p");
                 prompt.textContent = `${task.pendingApproval.summary}. ${task.pendingApproval.reason || "This action needs your approval."}`;
                 approval.appendChild(prompt);
@@ -339,6 +340,7 @@ document.addEventListener("DOMContentLoaded", () => {
 
     async function runMainAgentTask(text) {
         if (!androidOwnerToken) throw new Error("Sign in with the EV owner passphrase in Settings before running agent tasks.");
+        publishKalkiAssistantState("executing");
         messageInput.disabled = true;
         sendButton.disabled = true;
         const card = document.createElement("div");
@@ -405,6 +407,7 @@ document.addEventListener("DOMContentLoaded", () => {
             status.textContent = error.message || "EV could not complete this task.";
             showMessage("SYSTEM", status.textContent, "ai");
         } finally {
+            publishKalkiAssistantState("idle");
             messageInput.disabled = false;
             sendButton.disabled = false;
             if (!voiceConversationActive) messageInput.focus();

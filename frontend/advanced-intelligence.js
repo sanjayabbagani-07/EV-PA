@@ -15,7 +15,18 @@
   const host = document.getElementById('tools-panel-host');
   if (host) host.appendChild(panel);
   const grid = panel.querySelector('#ai-status-grid');
-  function render() { grid.innerHTML = Object.entries(status).map(([k,v]) => `<span><b>${k.replace(/([A-Z])/g,' $1')}</b><em class="${v===true?'on':''}">${v===true?'ready':v}</em></span>`).join(''); }
+  function render() {
+    grid.replaceChildren(...Object.entries(status).map(([key, value]) => {
+      const item = document.createElement('span');
+      const label = document.createElement('b');
+      const state = document.createElement('em');
+      label.textContent = key.replace(/([A-Z])/g, ' $1');
+      state.textContent = value === true ? 'ready' : String(value);
+      state.classList.toggle('on', value === true);
+      item.append(label, state);
+      return item;
+    }));
+  }
   function send(action) { if (!native || !advanced) { status.execution = 'WebView only'; render(); return; } status.execution = action === 'camera' ? 'opening external camera' : 'awaiting consent'; render(); try { const target = action === 'camera' ? native : advanced; ({screen: advanced.requestScreenCapture, camera: native.openCamera, file: advanced.chooseSourceFile}[action] || (()=>{})).call(target); } catch { status.execution = 'unavailable'; render(); } }
   panel.addEventListener('click', async e => {
     const action=e.target.closest('[data-ai-action]')?.dataset.aiAction;

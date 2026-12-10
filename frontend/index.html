@@ -18,8 +18,9 @@
   <link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Orbitron:wght@700;900&family=Rajdhani:wght@500;600;700&display=swap">
   <link rel="stylesheet" href="ev-theme.css?v=2">
+  <link rel="stylesheet" href="containment-hud.css?v=1">
 </head>
-<body>
+<body data-state="standby">
   <div class="app-shell">
     <header class="app-header">
       <button class="icon-button menu-button" type="button" aria-label="Open menu">☰</button>
@@ -51,7 +52,7 @@
         <section id="everyday-tools" class="everyday-tools" aria-label="EV Everyday Tools">
           <div class="tools-heading"><strong>EV Everyday Tools</strong><small>Tap to prepare a command — nothing runs automatically.</small></div>
           <div class="tool-grid">
-            <button data-tool-command="Tell me the time">🕒 Time</button><button data-tool-command="Tell me a joke">😄 Joke</button><button data-tool-command="Give me motivation">✨ Motivation</button><button data-tool-command="Roll a dice">🎲 Dice</button><button data-tool-command="Flip a coin">🪙 Coin</button><button data-tool-command="Generate a strong password">🔐 Password</button><button data-tool-command="Open YouTube">▶ YouTube</button><button data-tool-command="Open Google">🔎 Google</button>
+            <button data-tool-command="Tell me the time">Time</button><button data-tool-command="Tell me a joke">Joke</button><button data-tool-command="Give me motivation">Motivation</button><button data-tool-command="Roll a dice">Dice</button><button data-tool-command="Flip a coin">Coin</button><button data-tool-command="Generate a strong password">Password</button><button data-tool-command="Open YouTube">YouTube</button><button data-tool-command="Open Google">Google</button>
           </div>
         </section>
       </section>
@@ -206,6 +207,14 @@
     <a class="sheet-link" href="admin.html">▣ Admin dashboard</a>
   </aside>
   <div class="sheet-backdrop"></div>
+  <nav class="ev-hud-nav" aria-label="EV workspace">
+    <button type="button" data-hud-target="assistant" aria-current="page"><span aria-hidden="true"></span>EV</button>
+    <button type="button" data-hud-target="activity"><span aria-hidden="true"></span>Activity</button>
+    <button type="button" data-hud-target="memory"><span aria-hidden="true"></span>Memory</button>
+    <button type="button" data-hud-target="routines"><span aria-hidden="true"></span>Routines</button>
+    <button type="button" data-hud-target="devices"><span aria-hidden="true"></span>Devices</button>
+    <button type="button" data-hud-target="settings"><span aria-hidden="true"></span>Settings</button>
+  </nav>
   <details id="ev-floating-task" class="ev-floating-task" hidden>
     <summary><span>EV task</span><span id="ev-floating-task-status">Idle</span></summary>
     <p id="ev-floating-task-text"></p>
@@ -371,6 +380,33 @@
   }
 });
     document.addEventListener('click', (event) => { if (attachmentMenu && !attachmentMenu.contains(event.target) && event.target !== attachButton) toggleAttachment(false); });
+
+    document.querySelectorAll('[data-hud-target]').forEach((button) => {
+      button.addEventListener('click', () => {
+        const target = button.dataset.hudTarget;
+        document.querySelectorAll('[data-hud-target]').forEach((item) => item.removeAttribute('aria-current'));
+        button.setAttribute('aria-current', 'page');
+        if (target === 'assistant') {
+          toggleMenu(false);
+          setSurface('assistant');
+          document.getElementById('msg')?.focus({ preventScroll: true });
+          return;
+        }
+        setSurface('assistant');
+        document.getElementById('settings-toggle')?.click();
+        toggleMenu(true);
+        const targetId = {
+          activity: 'agent-task-history',
+          memory: 'personal-memory-status',
+          routines: 'ev-routine-status',
+          devices: 'android-device-title',
+          settings: 'tts-settings-title'
+        }[target];
+        requestAnimationFrame(() => {
+          document.getElementById(targetId)?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        });
+      });
+    });
     setSurface('assistant');
   </script>
 <script src="ev-theme.js?v=1" defer></script>
