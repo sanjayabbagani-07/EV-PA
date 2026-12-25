@@ -268,7 +268,7 @@ public final class MainActivity extends Activity {
         @JavascriptInterface public void openAccessibilitySettings(){if(!isTrustedCurrentPage())return;runOnUiThread(()->startActivity(new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)));}
         @JavascriptInterface public void openBatterySettings(){if(!isTrustedCurrentPage())return;runOnUiThread(()->{try{startActivity(new Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS));}catch(Exception e){startActivity(new Intent(Settings.ACTION_SETTINGS));}});}
         @JavascriptInterface public void openAppSettings(){if(!isTrustedCurrentPage())return;runOnUiThread(()->startActivity(new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,Uri.parse("package:"+getPackageName()))));}
-        @JavascriptInterface public String nativeVersion(){return isTrustedCurrentPage()?"ev-android-0.6.1":"";}
+        @JavascriptInterface public String nativeVersion(){return isTrustedCurrentPage()?"ev-android-0.6.2":"";}
     }
     private void chooseContactForDialer(){
         Intent pick=new Intent(Intent.ACTION_PICK,ContactsContract.CommonDataKinds.Phone.CONTENT_URI);

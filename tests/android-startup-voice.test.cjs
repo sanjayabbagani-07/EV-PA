@@ -30,7 +30,7 @@ test('MainActivity hardens startup, records local crashes, and speaks directly v
   assert.match(main, /setTtsRate\(float rate\)/);
   assert.match(main, /setTtsPitch\(float pitch\)/);
   assert.match(main, /catch\(Throwable error\)/);
-  assert.match(main, /ev-android-0\.6\.1/);
+  assert.match(main, /ev-android-0\.6\.2/);
 
   assert.match(voice, /cleanForSpeech\(/);
   assert.match(voice, /selectBestVoice\(/);
@@ -42,6 +42,9 @@ test('MainActivity hardens startup, records local crashes, and speaks directly v
   assert.match(wake, /VoiceClarity\.applyVoiceSettings\(/);
   assert.match(script, /function cleanTextForSpeech\(/);
   assert.match(script, /function scoreSpeechVoice\(/);
-  assert.match(gradle, /versionCode = 9/);
-  assert.match(gradle, /versionName = "0\.6\.1"/);
+  assert.match(gradle, /versionCode = 10/);
+  assert.match(gradle, /versionName = "0\.6\.2"/);
+  assert.match(gradle, /enableV1Signing = true/);
+  assert.match(gradle, /enableV2Signing = true/);
+  assert.match(gradle, /enableV3Signing = true/);
 });
