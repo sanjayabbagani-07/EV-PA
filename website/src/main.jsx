@@ -178,7 +178,7 @@ function FAQ() {
 }
 
 function Footer() {
-  return <footer className="footer"><div className="shell footer-top"><a className="brand footer-brand" href="#top"><img src={LOGO} alt="" /><span>EV<span className="brand-dot">.</span></span></a><p>Personal AI in progress.<br /><span>Designed around your control.</span></p><a className="footer-app" href={APP}>Open the EV app <ArrowUpRight size={15} /></a></div><div className="shell footer-bottom"><span>© 2026 EV · PERSONAL AI ASSISTANT</span><span>PRIVATE BETA · CAPABILITIES MAY CHANGE</span><div><a href="/about.html">About</a><a href="/security.html">Security</a><a href="https://github.com/sanjayabbagani-07/EV-PA" target="_blank" rel="noreferrer">GitHub <ArrowUpRight size={12} /></a></div></div></footer>;
+  return <footer className="footer"><div className="shell footer-top"><a className="brand footer-brand" href="#top"><img src={LOGO} alt="" /><span>EV<span className="brand-dot">.</span></span></a><p>Personal AI in progress.<br /><span>Designed around your control.</span></p><a className="footer-app" href={APP}>Open the EV app <ArrowUpRight size={15} /></a></div><div className="shell footer-bottom"><span>© 2026 EV · PERSONAL AI ASSISTANT</span><span>PRIVATE BETA · CAPABILITIES MAY CHANGE</span><div><a href="./about.html">About</a><a href="./security.html">Security</a><a href="https://github.com/sanjayabbagani-07/EV-PA" target="_blank" rel="noreferrer">GitHub <ArrowUpRight size={12} /></a></div></div></footer>;
 }
 
 function App() {

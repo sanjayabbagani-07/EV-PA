@@ -2,6 +2,7 @@
 //   request -> understand -> plan -> select tool -> check permission -> execute -> observe -> verify -> continue/finish
 // The model proposes tool calls; this code validates them, applies policy, asks the user when needed,
 // executes with timeouts, feeds the observation back, and enforces step/time limits.
+import crypto from 'node:crypto';
 import { AgentError } from './errors.mjs';
 import { redact, redactDeep } from './redact.mjs';
 import { evaluate, computeApprovalDigest, verifyApprovalBinding, extractActionTarget, canonicalizeValue, TypedLineGuard } from './policy.mjs';
@@ -599,6 +600,16 @@ export class AgentEngine {
         continue;
       }
 
+      st.actionFingerprints ??= [];
+      const fingerprint = tool.sideEffects
+        ? crypto.createHash('sha256').update(JSON.stringify([task.id, call.name, canonicalizeValue(call.args ?? {})])).digest('hex')
+        : null;
+      if (fingerprint && st.actionFingerprints.includes(fingerprint)) {
+        await this.#respond(task, call, failResult(call.name, 'DUPLICATE_ACTION_BLOCKED', 'EV blocked a repeated side-effecting action with identical arguments in this task. Review the earlier action before continuing.'), { status: 'failed', sideEffects: true });
+        this.#event(task, 'policy', `Blocked duplicate side effect: ${call.name}`);
+        continue;
+      }
+
       this.#progress(task, 'running_tool', call.name);
       task.canonicalStatus = 'running';
       task.taskState = 'running';
@@ -613,6 +624,7 @@ export class AgentEngine {
       st.recentCallSignatures.push(callSig);
       if (st.recentCallSignatures.length > 8) st.recentCallSignatures.shift();
 
+      if (fingerprint) st.actionFingerprints.push(fingerprint);
       if (tool.sideEffects) st.sideEffectStarted = true;
       st.inFlightOp = { operationId: call.operationId, stepId: call.callId, tool: call.name, sideEffects: !!tool.sideEffects, startedAt: iso(startedAt) };
       this.#saveCheckpoint(task, 'running_tool', call.operationId);

@@ -40,17 +40,27 @@
     label = document.createElement("p"); label.className = "ev-state"; label.textContent = "STANDBY";
     orb.insertAdjacentElement("afterend", label);
   }
-  const STATE_TXT = { standby: "STANDBY", listening: "LISTENING", thinking: "PROCESSING", speaking: "SPEAKING" };
+  const STATE_TXT = {
+    standby: "STANDBY",
+    listening: "LISTENING",
+    thinking: "PROCESSING",
+    speaking: "SPEAKING",
+    approval: "AWAITING APPROVAL",
+    executing: "EXECUTING"
+  };
   function evState() {
     const v = window.evVoiceState || {};
-    if (window.speechSynthesis && speechSynthesis.speaking) return "speaking";
+    if (v.speaking || (window.speechSynthesis && speechSynthesis.speaking)) return "speaking";
     if (v.listening) return "listening";
+    if (window.evAssistantState === "approval") return "approval";
+    if (window.evAssistantState === "executing") return "executing";
     if (v.processing || window.evAssistantState === "solving") return "thinking";
     return "standby";
   }
   function drawReactor(t, st) {
     const x = rc.getContext("2d"), W = rc.width, cx = W / 2, R = W / 2 - 6;
-    const act = { standby: .25, listening: .9, thinking: .7, speaking: 1 }[st], pulse = .5 + .5 * Math.sin(t * (1.6 + act * 3.2));
+    const act = { standby: .25, listening: .9, thinking: .7, speaking: 1, approval: .85, executing: .95 }[st] || .25;
+    const pulse = .5 + .5 * Math.sin(t * (1.6 + act * 3.2));
     x.clearRect(0, 0, W, W);
     const g = x.createRadialGradient(cx, cx, R * .1, cx, cx, R);
     g.addColorStop(0, "rgba(255,59,70," + (.22 + .28 * act * pulse) + ")"); g.addColorStop(1, "rgba(255,59,70,0)");
@@ -61,10 +71,10 @@
     for (let i = 0; i < N; i++) { const a = i / N * TAU; x.beginPath(); x.moveTo(cx, cx); x.lineTo(cx + Math.cos(a) * wr, cx + Math.sin(a) * wr); x.stroke(); }
     for (let r = 1; r <= 5; r++) { const rr = wr * r / 5; x.beginPath(); for (let i = 0; i <= N; i++) { const a = i / N * TAU, am = (i + .5) / N * TAU, px = cx + Math.cos(a) * rr, py = cx + Math.sin(a) * rr; if (!i) x.moveTo(px, py); else { x.quadraticCurveTo(cx + Math.cos(am - 0) * rr * .93, cx + Math.sin(am) * rr * .93, px, py); } } x.stroke(); }
     // outer ticks + rotating arcs
-    x.strokeStyle = "rgba(79,134,255,.75)"; x.lineWidth = 2;
+    x.strokeStyle = st === "approval" ? "rgba(245,158,11,.85)" : "rgba(79,134,255,.75)"; x.lineWidth = 2;
     const rot = t * (.25 + act * .9);
     for (let i = 0; i < 60; i++) { const a = i / 60 * TAU + rot * .2, r1 = R * .9, r2 = R * (i % 5 ? .93 : .97); x.beginPath(); x.moveTo(cx + Math.cos(a) * r1, cx + Math.sin(a) * r1); x.lineTo(cx + Math.cos(a) * r2, cx + Math.sin(a) * r2); x.stroke(); }
-    x.lineWidth = 5; x.strokeStyle = "rgba(79,134,255,.9)";
+    x.lineWidth = 5; x.strokeStyle = st === "approval" ? "rgba(245,158,11,.95)" : "rgba(79,134,255,.9)";
     for (let k = 0; k < 3; k++) { x.beginPath(); x.arc(cx, cx, R * .86, rot + k * TAU / 3, rot + k * TAU / 3 + .9 + .4 * act); x.stroke(); }
     // emblem
     const s = R * .72 / 100;
@@ -82,6 +92,7 @@
     if (!RM) drawBg();
     if (rc && rc.offsetParent !== null) {
       const st = evState(); drawReactor(ts / 1000, st);
+      document.body.dataset.state = st;
       if (label && label.textContent !== STATE_TXT[st]) label.textContent = STATE_TXT[st];
     }
   }
@@ -92,8 +103,15 @@
   const clear = $("#clear-btn");
   if (clear) {
     const c = document.createElement("div"); c.className = "ev-clock"; c.setAttribute("aria-hidden", "true");
+    const time = document.createTextNode("");
+    const date = document.createElement("small");
+    c.append(time, date);
     clear.parentNode.insertBefore(c, clear);
-    const tick = () => { const d = new Date(); c.innerHTML = d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }) + "<small>" + d.toLocaleDateString([], { weekday: "short", day: "numeric", month: "short" }) + "</small>"; };
+    const tick = () => {
+      const d = new Date();
+      time.nodeValue = d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+      date.textContent = d.toLocaleDateString([], { weekday: "short", day: "numeric", month: "short" });
+    };
     tick(); setInterval(tick, 20000);
   }
 

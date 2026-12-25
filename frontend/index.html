@@ -10,7 +10,7 @@
   <link rel="stylesheet" href="layout-fix.css?v=two-mode-1">
   <link rel="stylesheet" href="overrides.css?v=ev-spacing-fix-1">
   <link rel="stylesheet" href="social-agent.css?v=local-preview-1">
-  <link rel="stylesheet" href="professional-ui.css?v=android-control-2">
+  <link rel="stylesheet" href="professional-ui.css?v=android-control-3">
   <link rel="stylesheet" href="motion-enhancements.css?v=0.1.0">
   <link rel="stylesheet" href="ev-effects.css?v=5">
   <style>.advanced-intelligence-panel{margin:18px auto 0;max-width:760px;border:1px solid rgba(255,61,74,.28);border-radius:18px;background:linear-gradient(145deg,rgba(25,29,42,.92),rgba(12,15,24,.9));box-shadow:0 14px 40px #0004;overflow:hidden}.ai-panel-head{display:flex;justify-content:space-between;align-items:center;padding:14px 16px}.ai-panel-head strong,.ai-panel-head small{display:block}.ai-panel-head small{color:var(--muted);font-size:10px;margin-top:4px}.ai-collapse{border:1px solid var(--line);border-radius:10px;background:transparent;color:var(--text);font-size:18px}.ai-panel-body{padding:0 16px 16px}.ai-status-grid{display:grid;grid-template-columns:repeat(4,1fr);gap:7px}.ai-status-grid span{padding:8px;border:1px solid var(--line);border-radius:10px;background:#ffffff05}.ai-status-grid b,.ai-status-grid em{display:block;font-size:10px}.ai-status-grid b{text-transform:capitalize;color:var(--muted)}.ai-status-grid em{font-style:normal;color:#f0b48c;margin-top:3px}.ai-status-grid em.on{color:var(--green)}.ai-actions{display:flex;gap:7px;flex-wrap:wrap;margin:12px 0}.ai-actions button,.ai-plan button{border:1px solid var(--line);border-radius:10px;padding:9px;background:#ffffff08;color:var(--text);font-size:11px}.ai-plan label{display:block;color:var(--muted);font-size:11px;margin-bottom:5px}.ai-plan textarea{width:100%;box-sizing:border-box;resize:vertical;border:1px solid var(--line);border-radius:10px;padding:9px;background:#090b11;color:var(--text);font:inherit;font-size:12px}.ai-plan button{margin-top:7px}.ai-unavailable{color:var(--muted);font-size:10px;line-height:1.4;margin:12px 0 0}@media(max-width:560px){.ai-status-grid{grid-template-columns:repeat(2,1fr)}.ai-actions button{flex:1 1 45%}}</style>
@@ -19,7 +19,7 @@
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Orbitron:wght@700;900&family=Rajdhani:wght@500;600;700&display=swap">
   <link rel="stylesheet" href="ev-theme.css?v=3">
 </head>
-<body>
+<body data-state="standby">
   <div class="app-shell">
     <header class="app-header">
       <button class="icon-button menu-button" type="button" aria-label="Open menu">☰</button>
@@ -39,6 +39,11 @@
         <p class="eyebrow">YOUR AI COMPANION</p>
         <h2>How can I help<br><em>today?</em></h2>
         <p class="welcome-copy">Talk with EV hands-free, or type a message. Tap the microphone to start or stop voice conversation.</p>
+        <section id="ev-onboarding" class="ev-onboarding" hidden aria-labelledby="ev-onboarding-title">
+          <div class="ev-onboarding-head"><div><p class="eyebrow">WELCOME TO EV</p><h3 id="ev-onboarding-title">Your assistant, with you in control</h3></div><button id="ev-onboarding-dismiss" type="button" aria-label="Close EV setup guide">×</button></div>
+          <ol><li><strong>Ask first.</strong> EV can plan multi-step tasks; consequential actions pause for your explicit approval.</li><li><strong>Choose what to enable.</strong> Pair a phone or enable microphone, accessibility, or screen capture only when needed.</li><li><strong>Know what leaves your device.</strong> Chat and explicitly selected images go to your configured backend/model provider. Images are never saved.</li><li><strong>Keep control.</strong> Review task progress, cancel active tasks, toggle the floating EV emblem, or revoke pairing anytime from Settings.</li></ol>
+          <div class="ev-onboarding-actions"><button id="ev-onboarding-settings" type="button">Review settings</button><button id="ev-onboarding-done" type="button">Continue to EV</button></div>
+        </section>
         <div class="suggestions" aria-label="Suggestions">
           <button type="button" onclick="document.getElementById('msg').value='Help me plan my day';document.getElementById('msg').focus()">Plan my day <span>→</span></button>
           <button type="button" onclick="document.getElementById('msg').value='Search the web for ';document.getElementById('msg').focus()">Search the web <span>→</span></button>
@@ -175,6 +180,15 @@
         <p id="android-accessibility-status" class="api-key-status" role="status" aria-live="polite">Accessibility status is not available until a paired phone reports in.</p>
         <div class="api-key-actions"><button id="android-accessibility-settings" type="button" class="api-key-clear">Open Android Accessibility Settings</button></div>
         <p class="desktop-agent-note">To authorize UI interaction, open Android Accessibility Settings, review “EV user-authorized app control,” and enable it yourself. You can turn it off at any time in Android Settings.</p>
+        <div class="voice-setting-heading"><strong>Floating EV emblem &amp; permissions</strong><small>Live status from the EV Android app.</small></div>
+        <label class="ev-toggle" for="ev-overlay-toggle"><input id="ev-overlay-toggle" type="checkbox"><span>Show floating EV emblem (when Accessibility is enabled)</span></label>
+        <div class="api-key-actions"><button id="ev-perm-refresh" type="button" class="api-key-clear">Check permissions</button><button id="ev-open-notif-settings" type="button" class="api-key-clear">Notifications</button><button id="ev-open-battery-settings" type="button" class="api-key-clear">Battery</button><button id="ev-open-app-settings" type="button" class="api-key-clear">App info</button></div>
+        <p id="ev-perm-status" class="api-key-status" role="status" aria-live="polite">Open inside the EV Android app to inspect live device permissions.</p>
+        <div class="voice-setting-heading"><strong>Owner voice profile</strong><small>On-device voice enrollment helps block background speakers from privileged actions.</small></div>
+        <label class="api-key-label" for="ev-owner-voice-sensitivity">Wake &amp; voice sensitivity</label>
+        <select id="ev-owner-voice-sensitivity" class="voice-select"><option value="balanced">Balanced</option><option value="low">Low (stricter)</option><option value="high">High (more responsive)</option></select>
+        <div class="api-key-actions"><button id="ev-owner-voice-enroll" type="button" class="api-key-save">Enroll owner voice</button><button id="ev-owner-voice-clear" type="button" class="api-key-clear">Clear profile</button></div>
+        <p id="ev-owner-voice-status" class="api-key-status" role="status" aria-live="polite">Available in the EV Android app.</p>
         <div id="android-device-list" class="api-key-status" aria-live="polite"></div>
         <label class="api-key-label" for="android-agent-command">Ask EV to control the paired Android phone</label>
         <textarea id="android-agent-command" class="api-key-input" rows="3" maxlength="1000" placeholder="For example: List launchable apps on my paired phone."></textarea>
@@ -227,9 +241,23 @@
     <a class="sheet-link" href="admin.html">▣ Admin dashboard</a>
   </aside>
   <div class="sheet-backdrop"></div>
+  <nav class="ev-hud-nav" aria-label="EV workspace">
+    <button type="button" data-hud-target="assistant" aria-current="page"><span aria-hidden="true"></span>EV</button>
+    <button type="button" data-hud-target="activity"><span aria-hidden="true"></span>Activity</button>
+    <button type="button" data-hud-target="memory"><span aria-hidden="true"></span>Memory</button>
+    <button type="button" data-hud-target="routines"><span aria-hidden="true"></span>Routines</button>
+    <button type="button" data-hud-target="devices"><span aria-hidden="true"></span>Devices</button>
+    <button type="button" data-hud-target="settings"><span aria-hidden="true"></span>Settings</button>
+  </nav>
+  <details id="ev-floating-task" class="ev-floating-task" hidden>
+    <summary><span>EV task</span><span id="ev-floating-task-status">Idle</span></summary>
+    <p id="ev-floating-task-text"></p>
+    <p id="ev-floating-task-progress" role="status" aria-live="polite"></p>
+    <div><button id="ev-floating-task-review" type="button">Review progress</button><button id="ev-floating-task-cancel" type="button">Cancel task</button></div>
+  </details>
 
   <script src="conversation-storage.js?v=1"></script>
-  <script src="script.js?v=ev-voice-clarity-1"></script>
+  <script src="script.js?v=ev-unified-1"></script>
   <script src="advanced-intelligence.js"></script>
   <script src="social-agent.js?v=local-preview-1"></script>
   <script>
@@ -377,9 +405,38 @@
   }
 });
     document.addEventListener('click', (event) => { if (attachmentMenu && !attachmentMenu.contains(event.target) && event.target !== attachButton) toggleAttachment(false); });
+    document.querySelectorAll('[data-hud-target]').forEach((button) => {
+      button.addEventListener('click', () => {
+        const target = button.dataset.hudTarget;
+        document.querySelectorAll('[data-hud-target]').forEach((item) => item.removeAttribute('aria-current'));
+        button.setAttribute('aria-current', 'page');
+        if (target === 'assistant') {
+          toggleMenu(false);
+          setSurface('assistant');
+          document.getElementById('msg')?.focus({ preventScroll: true });
+          return;
+        }
+        setSurface('assistant');
+        const settingsEl = document.getElementById('voice-settings');
+        const settingsBtn = document.getElementById('settings-toggle');
+        if (settingsEl) settingsEl.hidden = false;
+        if (settingsBtn) settingsBtn.setAttribute('aria-expanded', 'true');
+        toggleMenu(true);
+        const targetId = {
+          activity: 'command-history-list',
+          memory: 'personal-memory-status',
+          routines: 'routine-list',
+          devices: 'android-device-title',
+          settings: 'tts-settings-title'
+        }[target];
+        requestAnimationFrame(() => {
+          document.getElementById(targetId)?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        });
+      });
+    });
     setSurface('assistant');
   </script>
-<script src="ev-theme.js?v=2" defer></script>
+<script src="ev-theme.js?v=3" defer></script>
 </body>
 </html>
 
