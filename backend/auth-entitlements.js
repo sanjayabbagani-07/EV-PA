@@ -15,7 +15,7 @@ const SUBSCRIPTION_STATES = ['none', 'trialing', 'active', 'past_due', 'canceled
 function now() { return new Date().toISOString(); }
 function normalizeEmail(value) { return String(value || '').trim().toLowerCase().slice(0, 254); }
 function maskPhone(value) { const s = String(value || '').replace(/[^+\d]/g, ''); return s.length >= 4 ? `${'*'.repeat(Math.max(0, s.length - 4))}${s.slice(-4)}` : ''; }
-function userId(req) { return String(req.headers['x-kalki-user-id'] || req.headers['x-jarvis-user'] || 'anonymous').slice(0, 160); }
+function userId(req) { return String(req.headers['x-ev-user-id'] || 'anonymous').slice(0, 160); }
 function hash(value) { return crypto.createHash('sha256').update(String(value)).digest('hex'); }
 function getUser(id, seed = {}) {
   id = String(id).slice(0, 160);

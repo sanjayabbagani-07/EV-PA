@@ -9,13 +9,13 @@ An original, small local companion for the user-owned EV app. The companion expo
 - From the repository root, run:
 
 ```bash
-python3 desktop-agent/kalki_desktop_agent.py
+python3 desktop-agent/ev_desktop_agent.py
 ```
 
 On Windows, this may be:
 
 ```powershell
-python desktop-agent/kalki_desktop_agent.py
+python desktop-agent/ev_desktop_agent.py
 ```
 
 Keep the terminal open. It prints an 8-digit pairing code valid for five minutes and one use. In EV, open **Settings → Desktop companion**, enter that code, and choose **Pair this desktop**. If the browser asks to allow local-network access, allow it only if you want this feature on this computer.

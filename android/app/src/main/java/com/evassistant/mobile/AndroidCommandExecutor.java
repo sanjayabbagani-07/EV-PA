@@ -3,7 +3,12 @@ package com.evassistant.mobile;
 import android.content.Context;
 import android.content.Intent;
 import android.content.pm.ResolveInfo;
+import android.media.AudioManager;
 import android.net.Uri;
+import android.os.Build;
+import android.os.SystemClock;
+import android.provider.Settings;
+import android.view.KeyEvent;
 
 import org.json.JSONArray;
 import org.json.JSONObject;
@@ -17,7 +22,7 @@ import java.util.Locale;
 import java.util.Map;
 
 final class AndroidCommandExecutor {
-    private static final int MAX_APPS = 40;
+    private static final int MAX_APPS = 150;
     private static final java.util.regex.Pattern SENSITIVE_TARGET = java.util.regex.Pattern.compile(
             "\\b(password|passcode|passwd|pin|otp|code|verification|one[- ]time|2fa|mfa|cvv|cvc|card number|payment|security code|ssn)\\b",
             java.util.regex.Pattern.CASE_INSENSITIVE);
@@ -29,44 +34,119 @@ final class AndroidCommandExecutor {
 
     private AndroidCommandExecutor() {}
 
+    private static String describe(String action, JSONObject args) {
+        switch (action) {
+            case "open_app": return "Opening " + args.optString("app_name");
+            case "tap_element":
+                return "ref_id".equals(args.optString("match_by")) ? "Tapping" : "Tapping " + args.optString("target");
+            case "tap_point":
+            case "long_press_element": return "Tapping";
+            case "type_text": return "Typing";
+            case "scroll":
+            case "swipe": return "Scrolling";
+            case "capture_screen":
+            case "get_visible_state": return "";
+            default: return "Working";
+        }
+    }
+
+    private static JSONObject enrichOperationMeta(JSONObject result, JSONObject command) {
+        if (result == null || command == null) return result;
+        try {
+            JSONObject data = result.optJSONObject("data");
+            if (data == null) {
+                data = new JSONObject();
+                result.put("data", data);
+            }
+            String opId = command.optString("operationId", command.optString("id", ""));
+            String taskId = command.optString("taskId", "");
+            if (!opId.isEmpty() && !data.has("operationId")) data.put("operationId", opId);
+            if (!taskId.isEmpty() && !data.has("taskId")) data.put("taskId", taskId);
+            if (!data.has("executedAt")) data.put("executedAt", java.time.Instant.now().toString());
+            if (!data.has("executionStatus")) {
+                String execStatus = !result.optBoolean("ok")
+                        ? "failed"
+                        : (result.optBoolean("verified") ? "verified" : "unverified");
+                data.put("executionStatus", execStatus);
+            }
+        } catch (Exception ignored) { }
+        return result;
+    }
+
     static JSONObject execute(Context context, JSONObject command) {
+        return enrichOperationMeta(executeInternal(context, command), command);
+    }
+
+    private static JSONObject executeInternal(Context context, JSONObject command) {
         String action = command == null ? "" : command.optString("action", "");
         JSONObject args = command == null ? null : command.optJSONObject("arguments");
         if (args == null) return failure("INVALID_COMMAND", "The Android command arguments were invalid.");
+        if (EVOverlay.isStopped(context)) {
+            return failure("USER_STOPPED", "The owner stopped phone control. Long press the EV emblem to resume. Do not retry.");
+        }
+        if (EVOverlay.isConfirming()) return failure("BUSY", "EV is waiting for the owner to answer. Do not retry.");
+        EVAccessibilityService.showWorking(describe(action, args));
         try {
             switch (action) {
                 case "list_apps":
                     if (!hasOnlyKeys(args)) return failure("INVALID_ARGUMENTS", "Application listing does not accept arguments.");
                     return listApps(context);
                 case "open_app":
-                    if (!hasOnlyKeys(args, "app_name") || !args.has("app_name")) return failure("INVALID_ARGUMENTS", "Provide only an application name.");
-                    return openApp(context, args.optString("app_name", ""));
+                    if (!hasOnlyKeys(args, "app_name", "beside") || !args.has("app_name")) return failure("INVALID_ARGUMENTS", "Provide only an application name.");
+                    return openApp(context, args.optString("app_name", ""), args.optBoolean("beside", false));
                 case "open_url":
                     if (!hasOnlyKeys(args, "url") || !args.has("url")) return failure("INVALID_ARGUMENTS", "Provide only a URL.");
                     return openUrl(context, args.optString("url", ""));
                 case "go_back":
-                    if (!hasOnlyKeys(args)) return failure("INVALID_ARGUMENTS", "Back navigation does not accept arguments.");
+                    if (!hasOnlyKeys(args, "expected_snapshot_id")) return failure("INVALID_ARGUMENTS", "Back navigation accepts only an optional snapshot id.");
                     return EVAccessibilityService.performAction("go_back", args);
+                case "global_action":
+                    if (!hasOnlyKeys(args, "action", "expected_snapshot_id") || !args.has("action")) return failure("INVALID_ARGUMENTS", "Provide a supported Android global navigation action.");
+                    return EVAccessibilityService.performAction("global_action", args);
+                case "open_settings":
+                    if (!hasOnlyKeys(args, "panel") || !args.has("panel")) return failure("INVALID_ARGUMENTS", "Provide a supported settings panel.");
+                    return openSettings(context, args.optString("panel", "general"));
+                case "media_control":
+                    if (!hasOnlyKeys(args, "command") || !args.has("command")) return failure("INVALID_ARGUMENTS", "Provide a supported media playback command.");
+                    return mediaControl(context, args.optString("command", ""));
+                case "adjust_volume":
+                    if (!hasOnlyKeys(args, "stream", "action") || !args.has("stream") || !args.has("action")) return failure("INVALID_ARGUMENTS", "Provide stream and volume action.");
+                    return adjustVolume(context, args.optString("stream", "media"), args.optString("action", ""));
+                case "capture_screen":
+                    if (!hasOnlyKeys(args)) return failure("INVALID_ARGUMENTS", "Screen capture does not accept arguments.");
+                    return ScreenCaptureService.captureSnapshotWithScreen(context);
                 case "tap_element":
-                    if (!hasOnlyKeys(args, "target", "match_by") || !args.has("target") || !args.has("match_by")) return failure("INVALID_ARGUMENTS", "Provide an accessible target and match type.");
+                    if (!hasOnlyKeys(args, "target", "match_by", "expected_snapshot_id", "gate") || !args.has("target") || !args.has("match_by")) return failure("INVALID_ARGUMENTS", "Provide an accessible target and match type.");
                     return EVAccessibilityService.performAction("tap_element", args);
+                case "long_press_element":
+                    if (!hasOnlyKeys(args, "target", "match_by", "expected_snapshot_id", "gate") || !args.has("target") || !args.has("match_by")) return failure("INVALID_ARGUMENTS", "Provide an accessible target and match type.");
+                    return EVAccessibilityService.performAction("long_press_element", args);
                 case "type_text":
-                    if (!hasOnlyKeys(args, "target", "text") || !args.has("target") || !args.has("text")) return failure("INVALID_ARGUMENTS", "Provide an ordinary text field target and text.");
+                    if (!hasOnlyKeys(args, "target", "text", "submit", "expected_snapshot_id") || !args.has("target") || !args.has("text")) return failure("INVALID_ARGUMENTS", "Provide an ordinary text field target and text.");
                     if (args.optString("target").length() > 120 || args.optString("text").isEmpty() || args.optString("text").length() > 500) {
                         return failure("INVALID_ARGUMENTS", "The text target or value is outside the allowed length.");
                     }
-                    if (isSensitiveTarget(args.optString("text")) || SENSITIVE_VALUE.matcher(args.optString("text").trim()).matches()) {
+                    if (isSensitiveTarget(args.optString("target")) || isSensitiveTarget(args.optString("text")) || SENSITIVE_VALUE.matcher(args.optString("text").trim()).matches()) {
                         return failure("SENSITIVE_TARGET", "EV will not enter passwords, verification codes, payment data, or other sensitive values.");
                     }
                     return EVAccessibilityService.performAction("type_text", args);
+                case "tap_point":
+                    if (!hasOnlyKeys(args, "x", "y", "expected_snapshot_id", "gate") || !args.has("x") || !args.has("y")) return failure("INVALID_ARGUMENTS", "Provide x and y from 0 to 1000.");
+                    return EVAccessibilityService.performAction("tap_point", args);
                 case "scroll":
-                    if (!hasOnlyKeys(args, "direction", "target") || !args.has("direction")) return failure("INVALID_ARGUMENTS", "Provide a scroll direction and optional container.");
+                    if (!hasOnlyKeys(args, "direction", "target", "expected_snapshot_id") || !args.has("direction")) return failure("INVALID_ARGUMENTS", "Provide a scroll direction and optional container.");
                     return EVAccessibilityService.performAction("scroll", args);
+                case "swipe":
+                    if (!hasOnlyKeys(args, "direction", "distance", "expected_snapshot_id") || !args.has("direction")) return failure("INVALID_ARGUMENTS", "Provide a swipe direction.");
+                    return EVAccessibilityService.performAction("swipe", args);
                 case "get_visible_state":
-                    if (!hasOnlyKeys(args)) return failure("INVALID_ARGUMENTS", "Visible state inspection does not accept arguments.");
+                    if (!hasOnlyKeys(args, "include_screenshot")) return failure("INVALID_ARGUMENTS", "Visible state inspection accepts only optional include_screenshot.");
+                    if (args.optBoolean("include_screenshot", false) && ScreenCaptureService.isActive()) {
+                        return ScreenCaptureService.captureSnapshotWithScreen(context);
+                    }
                     return EVAccessibilityService.performAction("get_visible_state", args);
                 case "search_in_app":
-                    if (!hasOnlyKeys(args, "field_target", "query", "submit_target", "submit_match_by") ||
+                    if (!hasOnlyKeys(args, "field_target", "query", "submit_target", "submit_match_by", "expected_snapshot_id") ||
                             !args.has("field_target") || !args.has("query") ||
                             !args.has("submit_target") || !args.has("submit_match_by")) {
                         return failure("INVALID_ARGUMENTS", "Provide a search field, query, and accessible submit control.");
@@ -89,6 +169,8 @@ final class AndroidCommandExecutor {
             }
         } catch (Exception error) {
             return failure("ANDROID_ACTION_FAILED", "Android could not complete the requested action.");
+        } finally {
+            EVAccessibilityService.showWorking(null);
         }
     }
 
@@ -122,7 +204,7 @@ final class AndroidCommandExecutor {
         return success(data, "Queried launchable application labels and package identifiers.");
     }
 
-    private static JSONObject openApp(Context context, String requested) {
+    private static JSONObject openApp(Context context, String requested, boolean beside) {
         String query = requested.trim();
         if (query.isEmpty() || query.length() > 100) return failure("INVALID_APP_NAME", "Provide a valid installed application name or package id.");
         Map<String, String> apps = launchableApps(context);
@@ -163,21 +245,172 @@ final class AndroidCommandExecutor {
         if (launch == null || launch.resolveActivity(context.getPackageManager()) == null) {
             return failure("APP_UNAVAILABLE", "Android could not resolve a launch activity for that application.");
         }
+        if (beside) launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_LAUNCH_ADJACENT);
         try {
             launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
             context.startActivity(launch);
         } catch (Exception error) {
             return failure("APP_LAUNCH_FAILED", "Android refused to start that application.");
         }
+        JSONObject observedForeground = EVAccessibilityService.verifyForegroundPackage(packageName, 2_500L);
         JSONObject data = new JSONObject();
         try {
             data.put("app", apps.get(packageName));
             data.put("packageName", packageName);
             data.put("launchInitiated", true);
+            data.put("observedForeground", observedForeground != null);
+            if (observedForeground != null) {
+                data.put("snapshotId", observedForeground.optString("snapshotId"));
+                data.put("observedAt", observedForeground.optString("observedAt"));
+            }
         } catch (Exception error) {
             return failure("APP_LAUNCH_FAILED", "Android started the app but could not format its result.");
         }
-        return success(data, "Android accepted the resolved application launch intent; destination screen readiness was not verified.", false);
+        return observedForeground != null
+                ? success(data, "Launched " + apps.get(packageName) + " and verified it reached the foreground.", true)
+                : success(data, "Android accepted the resolved application launch intent; destination screen readiness was not verified.", false);
+    }
+
+    private static JSONObject openSettings(Context context, String panel) {
+        Intent intent;
+        switch (panel) {
+            case "wifi":
+                intent = Build.VERSION.SDK_INT >= 29
+                        ? new Intent(Settings.Panel.ACTION_WIFI)
+                        : new Intent(Settings.ACTION_WIFI_SETTINGS);
+                break;
+            case "bluetooth":
+                intent = new Intent(Settings.ACTION_BLUETOOTH_SETTINGS);
+                break;
+            case "display":
+                intent = new Intent(Settings.ACTION_DISPLAY_SETTINGS);
+                break;
+            case "sound":
+                intent = Build.VERSION.SDK_INT >= 29
+                        ? new Intent(Settings.Panel.ACTION_VOLUME)
+                        : new Intent(Settings.ACTION_SOUND_SETTINGS);
+                break;
+            case "battery":
+                intent = new Intent(Settings.ACTION_BATTERY_SAVER_SETTINGS);
+                break;
+            case "accessibility":
+                intent = new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS);
+                break;
+            case "notifications":
+                intent = new Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+                        .putExtra(Settings.EXTRA_APP_PACKAGE, context.getPackageName());
+                break;
+            case "apps":
+                intent = new Intent(Settings.ACTION_APPLICATION_SETTINGS);
+                break;
+            case "location":
+                intent = new Intent(Settings.ACTION_LOCATION_SOURCE_SETTINGS);
+                break;
+            case "general":
+                intent = new Intent(Settings.ACTION_SETTINGS);
+                break;
+            default:
+                return failure("UNSUPPORTED_SETTINGS_PANEL", "Provide a supported Android settings panel.");
+        }
+        if (intent.resolveActivity(context.getPackageManager()) == null) {
+            intent = new Intent(Settings.ACTION_SETTINGS);
+        }
+        try {
+            intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            context.startActivity(intent);
+            JSONObject observedForeground = EVAccessibilityService.verifyForegroundPackages(
+                    new String[]{"com.android.settings", "com.android.systemui"}, 1_500L);
+            JSONObject data = new JSONObject();
+            data.put("panel", panel);
+            data.put("launchInitiated", true);
+            data.put("observedForeground", observedForeground != null);
+            if (observedForeground != null) {
+                data.put("snapshotId", observedForeground.optString("snapshotId"));
+                data.put("packageName", observedForeground.optString("packageName"));
+            }
+            return observedForeground != null
+                    ? success(data, "Opened Android " + panel + " settings panel and verified it reached the foreground.", true)
+                    : success(data, "Android accepted the " + panel + " settings intent; foreground display was not verified.", false);
+        } catch (Exception error) {
+            return failure("SETTINGS_LAUNCH_FAILED", "Android could not open that settings screen.");
+        }
+    }
+
+    private static JSONObject mediaControl(Context context, String command) {
+        AudioManager audio = (AudioManager) context.getSystemService(Context.AUDIO_SERVICE);
+        if (audio == null) return failure("AUDIO_UNAVAILABLE", "Android audio service is unavailable.");
+        int keyCode;
+        switch (command) {
+            case "play_pause": keyCode = KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE; break;
+            case "play": keyCode = KeyEvent.KEYCODE_MEDIA_PLAY; break;
+            case "pause": keyCode = KeyEvent.KEYCODE_MEDIA_PAUSE; break;
+            case "next": keyCode = KeyEvent.KEYCODE_MEDIA_NEXT; break;
+            case "previous": keyCode = KeyEvent.KEYCODE_MEDIA_PREVIOUS; break;
+            case "stop": keyCode = KeyEvent.KEYCODE_MEDIA_STOP; break;
+            default:
+                return failure("UNSUPPORTED_MEDIA_COMMAND", "Use play_pause, play, pause, next, previous, or stop.");
+        }
+        try {
+            boolean wasActive = audio.isMusicActive();
+            long eventTime = SystemClock.uptimeMillis();
+            audio.dispatchMediaKeyEvent(new KeyEvent(eventTime, eventTime, KeyEvent.ACTION_DOWN, keyCode, 0));
+            audio.dispatchMediaKeyEvent(new KeyEvent(eventTime, eventTime, KeyEvent.ACTION_UP, keyCode, 0));
+            try { Thread.sleep(200L); } catch (InterruptedException interrupted) { Thread.currentThread().interrupt(); }
+            boolean musicActive = audio.isMusicActive();
+            boolean verified;
+            if ("play".equals(command)) verified = musicActive;
+            else if ("pause".equals(command) || "stop".equals(command)) verified = !musicActive;
+            else if ("play_pause".equals(command)) verified = musicActive != wasActive;
+            else verified = false;
+            JSONObject data = new JSONObject();
+            data.put("command", command);
+            data.put("wasMusicActive", wasActive);
+            data.put("musicActive", musicActive);
+            String verification = verified
+                    ? "Dispatched Android media control (" + command + ") and verified playback state (" + (musicActive ? "active" : "inactive") + ")."
+                    : "Dispatched Android media control (" + command + "); playback state change was not independently verified.";
+            return success(data, verification, verified);
+        } catch (Exception error) {
+            return failure("MEDIA_CONTROL_FAILED", "Android could not dispatch the media playback command.");
+        }
+    }
+
+    private static JSONObject adjustVolume(Context context, String streamName, String actionName) {
+        AudioManager audio = (AudioManager) context.getSystemService(Context.AUDIO_SERVICE);
+        if (audio == null) return failure("AUDIO_UNAVAILABLE", "Android audio service is unavailable.");
+        int streamType;
+        switch (streamName) {
+            case "media": streamType = AudioManager.STREAM_MUSIC; break;
+            case "ring": streamType = AudioManager.STREAM_RING; break;
+            case "alarm": streamType = AudioManager.STREAM_ALARM; break;
+            case "notification": streamType = AudioManager.STREAM_NOTIFICATION; break;
+            default:
+                return failure("UNSUPPORTED_STREAM", "Use media, ring, alarm, or notification stream.");
+        }
+        int direction;
+        switch (actionName) {
+            case "up": direction = AudioManager.ADJUST_RAISE; break;
+            case "down": direction = AudioManager.ADJUST_LOWER; break;
+            case "mute": direction = AudioManager.ADJUST_MUTE; break;
+            case "unmute": direction = AudioManager.ADJUST_UNMUTE; break;
+            default:
+                return failure("UNSUPPORTED_VOLUME_ACTION", "Use up, down, mute, or unmute.");
+        }
+        try {
+            audio.adjustStreamVolume(streamType, direction, AudioManager.FLAG_SHOW_UI);
+            int current = audio.getStreamVolume(streamType);
+            int max = audio.getStreamMaxVolume(streamType);
+            JSONObject data = new JSONObject();
+            data.put("stream", streamName);
+            data.put("action", actionName);
+            data.put("volume", current);
+            data.put("maxVolume", max);
+            return success(data, "Adjusted " + streamName + " volume (" + current + "/" + max + ").", true);
+        } catch (SecurityException dnd) {
+            return failure("VOLUME_POLICY_BLOCKED", "Android Do Not Disturb policy prevented changing that audio stream.");
+        } catch (Exception error) {
+            return failure("VOLUME_FAILED", "Android could not adjust the requested volume stream.");
+        }
     }
 
     private static JSONObject openUrl(Context context, String value) {
@@ -259,7 +492,7 @@ final class AndroidCommandExecutor {
         return failure(code, message, null);
     }
 
-    private static JSONObject failure(String code, String message, JSONObject data) {
+    static JSONObject failure(String code, String message, JSONObject data) {
         JSONObject error = new JSONObject();
         JSONObject result = new JSONObject();
         try {

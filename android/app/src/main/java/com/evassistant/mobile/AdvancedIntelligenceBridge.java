@@ -25,6 +25,10 @@ public final class AdvancedIntelligenceBridge {
             activity.startActivityForResult(manager.createScreenCaptureIntent(), SCREEN_CAPTURE_REQUEST);
         });
     }
+    @JavascriptInterface public void stopScreenCapture() {
+        if(!trustedPage.getAsBoolean()) return;
+        activity.runOnUiThread(() -> ScreenCaptureService.stop(activity));
+    }
     @JavascriptInterface public void chooseSourceFile() {
         if(!trustedPage.getAsBoolean()) return;
         activity.runOnUiThread(() -> { Intent i=new Intent(Intent.ACTION_OPEN_DOCUMENT); i.addCategory(Intent.CATEGORY_OPENABLE); i.setType("*/*"); activity.startActivityForResult(i,1203); });

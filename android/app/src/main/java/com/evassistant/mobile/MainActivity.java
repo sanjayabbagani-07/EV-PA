@@ -5,8 +5,10 @@ import android.app.Activity;
 import android.app.AlertDialog;
 import android.content.*;
 import android.content.pm.PackageManager;
+import android.database.Cursor;
 import android.net.Uri;
 import android.os.*;
+import android.provider.ContactsContract;
 import android.provider.Settings;
 import android.webkit.*;
 import android.graphics.Color;
@@ -26,16 +28,29 @@ import java.util.*;
 
 /** Thin, secure WebView shell with explicit, preview-only Android share handoff. */
 public final class MainActivity extends Activity {
-    private static final int AUDIO_REQUEST=41, WAKE_REQUEST=42, FILE_REQUEST=43;
-    private WebView webView; private View loadStatus; private TextView loadMessage; private AdvancedIntelligenceBridge advancedBridge; private DeviceControlClient deviceControlClient; private PermissionRequest pendingPermissionRequest; private ValueCallback<Uri[]> fileCallback;
+    private static final int AUDIO_REQUEST=41, WAKE_REQUEST=42, FILE_REQUEST=43, CONTACT_REQUEST=44;
+    private WebView webView; private View loadStatus; private TextView loadMessage; private Button loadRetry; private AdvancedIntelligenceBridge advancedBridge; private DeviceControlClient deviceControlClient; private PermissionRequest pendingPermissionRequest; private ValueCallback<Uri[]> fileCallback;
     private final Handler deviceHeartbeatHandler=new Handler(Looper.getMainLooper());
     private long lastDeviceStatusAt;
     private final Runnable deviceHeartbeat=new Runnable(){@Override public void run(){if(deviceControlClient==null)return;deviceControlClient.pollCommand();long now=SystemClock.elapsedRealtime();if(now-lastDeviceStatusAt>=60_000L){lastDeviceStatusAt=now;deviceControlClient.refreshStatus();}deviceHeartbeatHandler.postDelayed(this,1_500L);}};
     private String pendingShareJson; private String pendingDeepLink;
     private final BroadcastReceiver wakeReceiver=new BroadcastReceiver(){ public void onReceive(Context c,Intent i){
-        if(!WakeWordService.ACTION_COMMAND.equals(i.getAction())) return; String command=i.getStringExtra(WakeWordService.EXTRA_COMMAND);
-        if(command==null||command.trim().isEmpty()) return; String n=command.trim().toLowerCase(Locale.ROOT);
-        if(n.matches("whats?app\\s+(open|launch|start)(?:\\s+chey)?\\s*")){try{startActivity(getPackageManager().getLaunchIntentForPackage("com.whatsapp"));}catch(Exception e){Toast.makeText(MainActivity.this,"WhatsApp is not installed",Toast.LENGTH_SHORT).show();}return;}
+        String action=i.getAction();
+        if(ScreenCaptureService.ACTION_STATE.equals(action)){
+            boolean active=i.getBooleanExtra(ScreenCaptureService.EXTRA_ACTIVE,false);
+            if(advancedBridge!=null)advancedBridge.screenResult(active);
+            if(deviceControlClient!=null)deviceControlClient.refreshStatus();
+            return;
+        }
+        if(WakeWordService.ACTION_OWNER_VOICE_STATUS.equals(action)){String profileJson=i.getStringExtra(WakeWordService.EXTRA_PROFILE_JSON);if(profileJson!=null)dispatch("ev-native-owner-voice",profileJson);return;}
+        if(WakeWordService.ACTION_VOICE_STATE.equals(action)){String stateJson=i.getStringExtra(WakeWordService.EXTRA_STATE_JSON);if(stateJson!=null)dispatch("ev-native-voice-state",stateJson);return;}
+        if(!WakeWordService.ACTION_COMMAND.equals(action)) return; String command=i.getStringExtra(WakeWordService.EXTRA_COMMAND);
+        if(command==null||command.trim().isEmpty()) return;
+        String attributionJson=i.getStringExtra(WakeWordService.EXTRA_ATTRIBUTION_JSON);
+        if(attributionJson!=null){dispatch("ev-native-voice-attribution",attributionJson);}
+        boolean backgroundSpeaker=attributionJson!=null&&attributionJson.contains("\"speaker\":\"background_speaker\"");
+        String n=command.trim().toLowerCase(Locale.ROOT);
+        if(!backgroundSpeaker&&n.matches("whats?app\\s+(open|launch|start)(?:\\s+chey)?\\s*")){try{Intent launch=getPackageManager().getLaunchIntentForPackage("com.whatsapp");if(launch==null)launch=getPackageManager().getLaunchIntentForPackage("com.whatsapp.w4b");if(launch==null)throw new ActivityNotFoundException();startActivity(launch);}catch(Exception e){Toast.makeText(MainActivity.this,"WhatsApp is not installed",Toast.LENGTH_SHORT).show();}return;}
         dispatch("ev-native-command", command.trim());
     }};
     @Override protected void onCreate(Bundle state){ super.onCreate(state); getWindow().setStatusBarColor(0xff05060f); getWindow().setNavigationBarColor(0xff05060f);
@@ -75,12 +90,12 @@ public final class MainActivity extends Activity {
         ImageView logo=new ImageView(this);logo.setImageResource(R.drawable.ev_logo);logo.setContentDescription("EV");
         TextView title=new TextView(this);title.setText("EV");title.setTextColor(Color.WHITE);title.setTextSize(32);title.setTypeface(Typeface.DEFAULT,Typeface.BOLD);title.setGravity(Gravity.CENTER);
         loadMessage=new TextView(this);loadMessage.setTextColor(0xffc7d2ef);loadMessage.setTextSize(16);loadMessage.setGravity(Gravity.CENTER);loadMessage.setPadding(0,20,0,20);
-        Button retry=new Button(this);retry.setText("Retry");retry.setOnClickListener(v->{showLoadStatus("Loading EV…",false);webView.loadUrl(BuildConfig.EV_START_URL);});
+        loadRetry=new Button(this);loadRetry.setText("Retry");loadRetry.setOnClickListener(v->{showLoadStatus("Loading EV…",false);webView.loadUrl(BuildConfig.EV_START_URL);});
         int logoSize=Math.round(144*getResources().getDisplayMetrics().density);
-        panel.addView(logo,new LinearLayout.LayoutParams(logoSize,logoSize));panel.addView(title,new LinearLayout.LayoutParams(-1,-2));panel.addView(loadMessage,new LinearLayout.LayoutParams(-1,-2));panel.addView(retry,new LinearLayout.LayoutParams(-2,-2));
+        panel.addView(logo,new LinearLayout.LayoutParams(logoSize,logoSize));panel.addView(title,new LinearLayout.LayoutParams(-1,-2));panel.addView(loadMessage,new LinearLayout.LayoutParams(-1,-2));panel.addView(loadRetry,new LinearLayout.LayoutParams(-2,-2));
         return panel;
     }
-    private void showLoadStatus(String message,boolean retryEnabled){if(loadMessage==null||loadStatus==null)return;loadMessage.setText(message);loadStatus.setVisibility(View.VISIBLE);View button=((LinearLayout)loadStatus).getChildAt(2);button.setVisibility(retryEnabled?View.VISIBLE:View.GONE);}
+    private void showLoadStatus(String message,boolean retryEnabled){if(loadMessage==null||loadStatus==null)return;loadMessage.setText(message);loadStatus.setVisibility(View.VISIBLE);if(loadRetry!=null)loadRetry.setVisibility(retryEnabled?View.VISIBLE:View.GONE);}
     @Override protected void onNewIntent(Intent i){super.onNewIntent(i);setIntent(i);handleIntent(i);}
     private void handleIntent(Intent i){
         if(i==null)return; String a=i.getAction(); Uri u=i.getData();
@@ -98,9 +113,9 @@ public final class MainActivity extends Activity {
     private void dispatchPendingDeepLink(){if(webView==null||pendingDeepLink==null||!isTrustedCurrentPage())return;String link=pendingDeepLink;pendingDeepLink=null;dispatch("ev-native-deeplink",link);}
     private void dispatch(String event,String value){if(webView==null||!isTrustedCurrentPage())return;webView.post(()->webView.evaluateJavascript("window.dispatchEvent(new CustomEvent("+JSONObject.quote(event)+",{detail:"+JSONObject.quote(value)+"}));",null));}
     private String JSONObjectQuote(String s){return org.json.JSONObject.quote(s);}
-    @Override protected void onStart(){super.onStart();IntentFilter f=new IntentFilter(WakeWordService.ACTION_COMMAND);ContextCompat.registerReceiver(this,wakeReceiver,f,ContextCompat.RECEIVER_NOT_EXPORTED);}
+    @Override protected void onStart(){super.onStart();IntentFilter f=new IntentFilter(WakeWordService.ACTION_COMMAND);f.addAction(WakeWordService.ACTION_VOICE_STATE);f.addAction(WakeWordService.ACTION_OWNER_VOICE_STATUS);f.addAction(ScreenCaptureService.ACTION_STATE);ContextCompat.registerReceiver(this,wakeReceiver,f,ContextCompat.RECEIVER_NOT_EXPORTED);}
     @Override protected void onStop(){try{unregisterReceiver(wakeReceiver);}catch(Exception ignored){}super.onStop();}
-    @Override protected void onResume(){super.onResume();deviceHeartbeatHandler.removeCallbacks(deviceHeartbeat);lastDeviceStatusAt=SystemClock.elapsedRealtime();if(deviceControlClient!=null)deviceControlClient.refreshStatus();deviceHeartbeatHandler.post(deviceHeartbeat);}
+    @Override protected void onResume(){super.onResume();deviceHeartbeatHandler.removeCallbacks(deviceHeartbeat);lastDeviceStatusAt=SystemClock.elapsedRealtime();if(deviceControlClient!=null)deviceControlClient.refreshStatus();deviceHeartbeatHandler.post(deviceHeartbeat);if(EVOverlay.takeTalkRequest()){if(hasRecordAudioPermission())startForegroundService(new Intent(this,WakeWordService.class).setAction(WakeWordService.ACTION_PUSH_TO_TALK));else requestWakePermissions();}if(EVOverlay.takeScreenAssistRequest()){dispatch("ev-native-screen-assist","{\"action\":\"inspect_screen\"}");}}
     @Override protected void onPause(){deviceHeartbeatHandler.removeCallbacks(deviceHeartbeat);super.onPause();}
     private boolean openExternalIfNeeded(Uri u){if(isTrustedPage(u))return false;String scheme=u.getScheme();if("https".equalsIgnoreCase(scheme)||"whatsapp".equalsIgnoreCase(scheme)||"mailto".equalsIgnoreCase(scheme)||"tel".equalsIgnoreCase(scheme)){try{startActivity(new Intent(Intent.ACTION_VIEW,u));}catch(Exception e){Toast.makeText(this,"No app can open this link",Toast.LENGTH_SHORT).show();}return true;}Toast.makeText(this,"EV blocked an insecure or unsupported link.",Toast.LENGTH_SHORT).show();return true;}
     private boolean isTrustedOrigin(Uri o){Uri trusted=Uri.parse(BuildConfig.EV_START_URL);return o!=null&&o.getUserInfo()==null&&"https".equalsIgnoreCase(o.getScheme())&&"https".equalsIgnoreCase(trusted.getScheme())&&o.getHost()!=null&&o.getHost().equalsIgnoreCase(trusted.getHost())&&effectivePort(o)==effectivePort(trusted);}
@@ -115,23 +130,89 @@ public final class MainActivity extends Activity {
     private final class NativeBridge{
         @JavascriptInterface public void enableWakeWord(){if(!isTrustedCurrentPage())return;runOnUiThread(MainActivity.this::requestWakePermissions);}
         @JavascriptInterface public void requestScreenCapture(){if(!isTrustedCurrentPage())return;advancedBridge.requestScreenCapture();}
+        @JavascriptInterface public void stopScreenCapture(){if(!isTrustedCurrentPage())return;runOnUiThread(()->ScreenCaptureService.stop(MainActivity.this));}
         @JavascriptInterface public void chooseSourceFile(){if(!isTrustedCurrentPage())return;advancedBridge.chooseSourceFile();}
+        @JavascriptInterface public void chooseContactToCall(){if(!isTrustedCurrentPage())return;runOnUiThread(MainActivity.this::chooseContactForDialer);}
         @JavascriptInterface public void launchSafeIntent(String action){if(!isTrustedCurrentPage())return;advancedBridge.launchSafeIntent(action);}
         @JavascriptInterface public void disableWakeWord(){if(!isTrustedCurrentPage())return;runOnUiThread(MainActivity.this::stopWakeService);}
+        @JavascriptInterface public void startPushToTalk(String lang){if(!isTrustedCurrentPage())return;runOnUiThread(()->{if(!hasRecordAudioPermission()){requestWakePermissions();return;}Intent i=new Intent(MainActivity.this,WakeWordService.class).setAction(WakeWordService.ACTION_PUSH_TO_TALK);if("te-IN".equals(lang)||"en-IN".equals(lang)||"en-US".equals(lang)||"hi-IN".equals(lang))i.putExtra(WakeWordService.EXTRA_LANGUAGE,lang);startForegroundService(i);});}
+        @JavascriptInterface public void cancelSpeech(){if(!isTrustedCurrentPage())return;runOnUiThread(()->{if(!WakeWordService.isRunning())return;try{startService(new Intent(MainActivity.this,WakeWordService.class).setAction(WakeWordService.ACTION_CANCEL_SPEECH));}catch(RuntimeException ignored){}});}
+        @JavascriptInterface public void speakText(String text){if(!isTrustedCurrentPage()||text==null||text.trim().isEmpty())return;String clipped=text.trim();if(clipped.length()>1200)clipped=clipped.substring(0,1200);final String speakVal=clipped;runOnUiThread(()->{if(!hasRecordAudioPermission())return;startForegroundService(new Intent(MainActivity.this,WakeWordService.class).setAction(WakeWordService.ACTION_SPEAK_TEXT).putExtra(WakeWordService.EXTRA_TEXT,speakVal));});}
+        @JavascriptInterface public void setVoiceLanguage(String lang){if(!isTrustedCurrentPage())return;if(!"te-IN".equals(lang)&&!"en-IN".equals(lang)&&!"en-US".equals(lang)&&!"hi-IN".equals(lang))return;runOnUiThread(()->{if(!WakeWordService.isRunning())return;try{startService(new Intent(MainActivity.this,WakeWordService.class).setAction(WakeWordService.ACTION_SET_LANGUAGE).putExtra(WakeWordService.EXTRA_LANGUAGE,lang));}catch(RuntimeException ignored){}});}
+        @JavascriptInterface public void enrollOwnerVoice(){if(!isTrustedCurrentPage())return;runOnUiThread(()->{if(!hasRecordAudioPermission()){requestWakePermissions();return;}startForegroundService(new Intent(MainActivity.this,WakeWordService.class).setAction(WakeWordService.ACTION_ENROLL_OWNER_VOICE));});}
+        @JavascriptInterface public void clearOwnerVoiceProfile(){if(!isTrustedCurrentPage())return;runOnUiThread(()->{new OwnerVoiceProfile(MainActivity.this).clear();if(WakeWordService.isRunning()){try{startService(new Intent(MainActivity.this,WakeWordService.class).setAction(WakeWordService.ACTION_CLEAR_OWNER_VOICE));}catch(RuntimeException ignored){}}dispatch("ev-native-owner-voice",new OwnerVoiceProfile(MainActivity.this).statusJson().toString());});}
+        @JavascriptInterface public void setVoiceSensitivity(String level){if(!isTrustedCurrentPage())return;if(!"low".equalsIgnoreCase(level)&&!"balanced".equalsIgnoreCase(level)&&!"high".equalsIgnoreCase(level))return;runOnUiThread(()->{new OwnerVoiceProfile(MainActivity.this).setSensitivity(level);if(WakeWordService.isRunning()){try{startService(new Intent(MainActivity.this,WakeWordService.class).setAction(WakeWordService.ACTION_SET_SENSITIVITY).putExtra(WakeWordService.EXTRA_SENSITIVITY,level));}catch(RuntimeException ignored){}}dispatch("ev-native-owner-voice",new OwnerVoiceProfile(MainActivity.this).statusJson().toString());});}
+        @JavascriptInterface public String ownerVoiceStatus(){if(!isTrustedCurrentPage())return "{}";return new OwnerVoiceProfile(MainActivity.this).statusJson().toString();}
+        @JavascriptInterface public void setOverlayEnabled(boolean enabled){if(!isTrustedCurrentPage())return;runOnUiThread(()->EVAccessibilityService.setOverlayEnabled(MainActivity.this,enabled));}
         @JavascriptInterface public void pairAndroidDevice(String code){if(!isTrustedCurrentPage()){dispatch("ev-android-pairing","{\"ok\":false,\"message\":\"Pairing is available only from EV's trusted HTTPS page.\"}");return;}if(deviceControlClient==null){dispatch("ev-android-pairing","{\"ok\":false,\"message\":\"Android device pairing is unavailable. Check the HTTPS backend URL in the build configuration.\"}");return;}deviceControlClient.pair(code==null?"":code);}
         @JavascriptInterface public void refreshAndroidDeviceStatus(){if(!isTrustedCurrentPage())return;if(deviceControlClient!=null)deviceControlClient.refreshStatus();else dispatch("ev-android-device-status","{\"ok\":false,\"error\":true,\"message\":\"Android device pairing is unavailable. Check the HTTPS backend URL in the build configuration.\"}");}
         @JavascriptInterface public void disconnectAndroidDevice(){if(!isTrustedCurrentPage())return;if(deviceControlClient==null){dispatch("ev-android-device-status","{\"ok\":false,\"error\":true,\"message\":\"Android device pairing is unavailable. Check the HTTPS backend URL in the build configuration.\"}");return;}runOnUiThread(()->new AlertDialog.Builder(MainActivity.this).setTitle("Disconnect EV device").setMessage("Revoke this phone's EV device credential?").setNegativeButton("Cancel",(dialog,which)->dispatch("ev-android-device-status","{\"ok\":false,\"message\":\"Disconnect cancelled; this phone remains paired.\"}")).setPositiveButton("Disconnect",(dialog,which)->deviceControlClient.disconnect()).show());}
-        @JavascriptInterface public String permissionStatus(){if(!isTrustedCurrentPage())return "{}";return "{\"microphone\":"+hasRecordAudioPermission()+",\"notifications\":"+hasNotificationPermission()+"}";}
+        @JavascriptInterface public String permissionStatus(){if(!isTrustedCurrentPage())return "{}";return "{\"microphone\":"+hasRecordAudioPermission()+",\"notifications\":"+hasNotificationPermission()+",\"accessibility\":"+EVAccessibilityService.isEnabled(MainActivity.this)+",\"screenCapture\":"+ScreenCaptureService.isActive()+",\"overlayVisible\":"+(!EVOverlay.isHidden(MainActivity.this))+"}";}
         @JavascriptInterface public void openWhatsApp(){if(!isTrustedCurrentPage())return;runOnUiThread(()->{try{Intent i=getPackageManager().getLaunchIntentForPackage("com.whatsapp");if(i==null)i=getPackageManager().getLaunchIntentForPackage("com.whatsapp.w4b");if(i==null)throw new ActivityNotFoundException();startActivity(i);}catch(Exception e){Toast.makeText(MainActivity.this,"WhatsApp is not installed",Toast.LENGTH_SHORT).show();}});}
         @JavascriptInterface public void openCamera(){if(!isTrustedCurrentPage())return;runOnUiThread(()->{try{startActivity(new Intent(android.provider.MediaStore.ACTION_IMAGE_CAPTURE));}catch(Exception e){Toast.makeText(MainActivity.this,"No camera app is available",Toast.LENGTH_SHORT).show();}});}
         @JavascriptInterface public void openNotificationSettings(){if(!isTrustedCurrentPage())return;runOnUiThread(()->startActivity(new Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE,getPackageName())));}
         @JavascriptInterface public void openAccessibilitySettings(){if(!isTrustedCurrentPage())return;runOnUiThread(()->startActivity(new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)));}
         @JavascriptInterface public void openBatterySettings(){if(!isTrustedCurrentPage())return;runOnUiThread(()->{try{startActivity(new Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS));}catch(Exception e){startActivity(new Intent(Settings.ACTION_SETTINGS));}});}
         @JavascriptInterface public void openAppSettings(){if(!isTrustedCurrentPage())return;runOnUiThread(()->startActivity(new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,Uri.parse("package:"+getPackageName()))));}
-        @JavascriptInterface public String nativeVersion(){return isTrustedCurrentPage()?"ev-android-0.5.2":"";}
+        @JavascriptInterface public String nativeVersion(){return isTrustedCurrentPage()?"ev-android-0.6.0":"";}
     }
-    @Override protected void onActivityResult(int req,int result,Intent data){super.onActivityResult(req,result,data);if(req==AdvancedIntelligenceBridge.SCREEN_CAPTURE_REQUEST&&advancedBridge!=null){advancedBridge.screenResult(result==RESULT_OK);return;}if(req==1203&&advancedBridge!=null){advancedBridge.fileResult(result==RESULT_OK);return;}if(req==FILE_REQUEST&&fileCallback!=null){Uri[] r=WebChromeClient.FileChooserParams.parseResult(result,data);fileCallback.onReceiveValue(r);fileCallback=null;}}
-    @Override public void onRequestPermissionsResult(int c,String[] p,int[] r){super.onRequestPermissionsResult(c,p,r);if(c==AUDIO_REQUEST&&pendingPermissionRequest!=null){if(hasRecordAudioPermission()&&isTrustedOrigin(pendingPermissionRequest.getOrigin())&&isTrustedCurrentPage())pendingPermissionRequest.grant(new String[]{PermissionRequest.RESOURCE_AUDIO_CAPTURE});else pendingPermissionRequest.deny();pendingPermissionRequest=null;}else if(c==WAKE_REQUEST&&hasRecordAudioPermission()&&hasNotificationPermission())startWakeService();else if(c==WAKE_REQUEST&&webView!=null)webView.evaluateJavascript("document.getElementById('wake-word-toggle')?.click();document.getElementById('wake-word-toggle')&&(document.getElementById('wake-word-toggle').checked=false);",null);}
+    private void chooseContactForDialer(){
+        Intent pick=new Intent(Intent.ACTION_PICK,ContactsContract.CommonDataKinds.Phone.CONTENT_URI);
+        try{startActivityForResult(pick,CONTACT_REQUEST);}catch(ActivityNotFoundException error){dispatch("ev-contact-call-status","No Android contacts picker is available.");}
+    }
+    private void confirmContactForDialer(Uri contactUri){
+        String name=null,number=null;
+        try(Cursor cursor=getContentResolver().query(contactUri,new String[]{ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME,ContactsContract.CommonDataKinds.Phone.NUMBER},null,null,null)){
+            if(cursor!=null&&cursor.moveToFirst()){name=cursor.getString(0);number=cursor.getString(1);}
+        }catch(Exception error){dispatch("ev-contact-call-status","Android could not read the selected contact. No call was started.");return;}
+        if(number==null||number.trim().isEmpty()){dispatch("ev-contact-call-status","The selected contact has no phone number. No call was started.");return;}
+        final String selectedNumber=number.trim();
+        String cleanedName=name==null?"":name.replaceAll("[\\p{Cntrl}]"," ").replaceAll("\\s+"," ").trim();
+        if(cleanedName.length()>80)cleanedName=cleanedName.substring(0,80);
+        String label=cleanedName.isEmpty()?"this contact":cleanedName;
+        new AlertDialog.Builder(this).setTitle("Confirm call")
+            .setMessage("Open the phone dialer for "+label+" ("+selectedNumber+")? EV will not place the call.")
+            .setNegativeButton("Cancel",(dialog,which)->dispatch("ev-contact-call-status","Call cancelled. No call was started."))
+            .setPositiveButton("Open dialer",(dialog,which)->{
+                try{startActivity(new Intent(Intent.ACTION_DIAL,Uri.fromParts("tel",selectedNumber,null)));dispatch("ev-contact-call-status","The dialer opened. Review the number and tap Call there if you want to proceed.");}
+                catch(ActivityNotFoundException error){dispatch("ev-contact-call-status","No phone dialer is available. No call was started.");}
+            }).show();
+    }
+    private void emitSelectedFilePreview(Uri uri){
+        if(uri==null)return;
+        try{
+            ContentResolver cr=getContentResolver();
+            String mime=cr.getType(uri);
+            String name=uri.getLastPathSegment();
+            long size=-1L;
+            try(android.database.Cursor cursor=cr.query(uri,null,null,null,null)){
+                if(cursor!=null&&cursor.moveToFirst()){
+                    int nIdx=cursor.getColumnIndex(android.provider.OpenableColumns.DISPLAY_NAME);
+                    int sIdx=cursor.getColumnIndex(android.provider.OpenableColumns.SIZE);
+                    if(nIdx>=0&&cursor.getString(nIdx)!=null)name=cursor.getString(nIdx);
+                    if(sIdx>=0&&!cursor.isNull(sIdx))size=cursor.getLong(sIdx);
+                }
+            }
+            JSONObject payload=new JSONObject();
+            payload.put("name",name==null?"Selected file":name);
+            payload.put("mimeType",mime==null?"application/octet-stream":mime);
+            if(size>=0)payload.put("size",size);
+            if(mime!=null&&(mime.startsWith("text/")||"application/json".equals(mime))){
+                try(java.io.InputStream is=cr.openInputStream(uri)){
+                    if(is!=null){
+                        byte[] buf=new byte[8192];
+                        int read=is.read(buf);
+                        if(read>0)payload.put("preview",new String(buf,0,read,java.nio.charset.StandardCharsets.UTF_8));
+                    }
+                }
+            }
+            dispatch("ev-native-file-selected",payload.toString());
+        }catch(Exception ignored){
+            dispatch("ev-native-file-selected","{\"error\":true,\"message\":\"Could not read selected file.\"}");
+        }
+    }
+    @Override protected void onActivityResult(int req,int result,Intent data){super.onActivityResult(req,result,data);if(req==AdvancedIntelligenceBridge.SCREEN_CAPTURE_REQUEST){boolean ok=(result==RESULT_OK&&data!=null);if(ok){Intent svc=new Intent(this,ScreenCaptureService.class).setAction(ScreenCaptureService.ACTION_START).putExtra(ScreenCaptureService.EXTRA_RESULT_CODE,result).putExtra(ScreenCaptureService.EXTRA_RESULT_DATA,data);startForegroundService(svc);}if(advancedBridge!=null)advancedBridge.screenResult(ok);return;}if(req==1203){boolean chosen=(result==RESULT_OK&&data!=null&&data.getData()!=null);if(chosen)emitSelectedFilePreview(data.getData());if(advancedBridge!=null)advancedBridge.fileResult(chosen);return;}if(req==CONTACT_REQUEST){if(result==RESULT_OK&&data!=null&&data.getData()!=null)confirmContactForDialer(data.getData());else dispatch("ev-contact-call-status","Contact selection cancelled. No call was started.");return;}if(req==FILE_REQUEST&&fileCallback!=null){Uri[] r=WebChromeClient.FileChooserParams.parseResult(result,data);fileCallback.onReceiveValue(r);fileCallback=null;}}
+    @Override public void onRequestPermissionsResult(int c,String[] p,int[] r){super.onRequestPermissionsResult(c,p,r);if(c==AUDIO_REQUEST&&pendingPermissionRequest!=null){if(hasRecordAudioPermission()&&isTrustedOrigin(pendingPermissionRequest.getOrigin())&&isTrustedCurrentPage())pendingPermissionRequest.grant(new String[]{PermissionRequest.RESOURCE_AUDIO_CAPTURE});else pendingPermissionRequest.deny();pendingPermissionRequest=null;}else if(c==WAKE_REQUEST&&hasRecordAudioPermission()&&hasNotificationPermission())startWakeService();else if(c==WAKE_REQUEST&&webView!=null)dispatch("ev-native-permission-denied","{\"permission\":\"wake_word\"}");}
     @Override public void onBackPressed(){if(webView!=null&&webView.canGoBack())webView.goBack();else super.onBackPressed();}
     @Override protected void onDestroy(){deviceHeartbeatHandler.removeCallbacksAndMessages(null);if(deviceControlClient!=null)deviceControlClient.close();if(fileCallback!=null)fileCallback.onReceiveValue(null);if(webView!=null){webView.removeJavascriptInterface("EVNative");webView.removeJavascriptInterface("EVAdvanced");webView.destroy();}super.onDestroy();}
 }

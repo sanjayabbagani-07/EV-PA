@@ -4,7 +4,7 @@
  */
 (() => {
   'use strict';
-  const KEY = 'kalki_social_agent_preview_v1';
+  const KEY = 'ev_social_agent_preview_v1';
   const RATE_WINDOW_MS = 60 * 60 * 1000;
   const MAX_AUDIT = 100;
   const MAX_RATE_RECORDS = 1000;

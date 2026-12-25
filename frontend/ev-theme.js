@@ -42,10 +42,10 @@
   }
   const STATE_TXT = { standby: "STANDBY", listening: "LISTENING", thinking: "PROCESSING", speaking: "SPEAKING" };
   function evState() {
-    const v = window.kalkiVoiceState || {};
+    const v = window.evVoiceState || {};
     if (window.speechSynthesis && speechSynthesis.speaking) return "speaking";
     if (v.listening) return "listening";
-    if (v.processing || window.kalkiAssistantState === "solving") return "thinking";
+    if (v.processing || window.evAssistantState === "solving") return "thinking";
     return "standby";
   }
   function drawReactor(t, st) {

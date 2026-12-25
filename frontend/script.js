@@ -1,9 +1,11 @@
-window.kalkiAssistantState = window.kalkiAssistantState || "idle";
-window.kalkiVoiceState = window.kalkiVoiceState || { active: false, listening: false, processing: false, status: "" };
-function publishKalkiAssistantState(state) {
-    window.kalkiAssistantState = state;
-    window.dispatchEvent(new CustomEvent("kalki:assistant-state", { detail: { state } }));
-    if (state === "solving") window.ensureKalkiEffects?.();
+/* Carry saved settings over from the pre-EV storage key names (runs once, then removes the old keys). */
+(function migrateLegacySettingsKeys(){try{[["kalki.preferences","ev.preferences"],["kalki.conversation","ev.conversation"],["kalki.wakeEnabled","ev.wakeEnabled"]].forEach(function(p){var v=localStorage.getItem(p[0]);if(v===null)return;if(localStorage.getItem(p[1])===null)localStorage.setItem(p[1],v);localStorage.removeItem(p[0]);});}catch(e){}})();
+window.evAssistantState = window.evAssistantState || "idle";
+window.evVoiceState = window.evVoiceState || { active: false, listening: false, processing: false, status: "" };
+function publishEVAssistantState(state) {
+    window.evAssistantState = state;
+    window.dispatchEvent(new CustomEvent("ev:assistant-state", { detail: { state } }));
+    if (state === "solving") window.ensureEVEffects?.();
 }
 
 document.addEventListener("DOMContentLoaded", () => {
@@ -42,6 +44,22 @@ document.addEventListener("DOMContentLoaded", () => {
     const androidAgentApproval = document.getElementById("android-agent-approval");
     const personalMemoryStatus = document.getElementById("personal-memory-status");
     const personalMemoryList = document.getElementById("personal-memory-list");
+    const appNotePackage = document.getElementById("app-note-package");
+    const appNoteText = document.getElementById("app-note-text");
+    const appNoteSaveButton = document.getElementById("app-note-save");
+    const appNoteList = document.getElementById("app-note-list");
+    const scheduleTitleInput = document.getElementById("schedule-title");
+    const schedulePromptInput = document.getElementById("schedule-prompt");
+    const scheduleCreateButton = document.getElementById("schedule-create");
+    const scheduleTickButton = document.getElementById("schedule-tick");
+    const scheduleList = document.getElementById("schedule-list");
+    const routineTitleInput = document.getElementById("routine-title");
+    const routineStepsInput = document.getElementById("routine-steps");
+    const routineSaveButton = document.getElementById("routine-save");
+    const routineList = document.getElementById("routine-list");
+    const notifOptInToggle = document.getElementById("notif-opt-in");
+    const notifList = document.getElementById("notif-list");
+    const commandHistoryList = document.getElementById("command-history-list");
     const conversationStorageStatus = document.getElementById("conversation-storage-status");
     function setAndroidAccessibilityStatus(device) {
         if (!androidAccessibilityStatus) return;
@@ -57,9 +75,37 @@ document.addEventListener("DOMContentLoaded", () => {
         androidAccessibilityStatus.classList.remove("is-error");
     }
     if (sendButton) sendButton.addEventListener("click", sendMessage);
+    let lastNativeVoiceAttribution = null;
+    let pendingNativeVoiceCommand = false;
+    window.addEventListener("ev-native-voice-attribution", (event) => {
+        try {
+            lastNativeVoiceAttribution = typeof event.detail === "string" ? JSON.parse(event.detail) : event.detail;
+            window.evLastVoiceAttribution = lastNativeVoiceAttribution;
+        } catch (_) {
+            lastNativeVoiceAttribution = null;
+        }
+    });
+    window.addEventListener("ev-native-owner-voice", (event) => {
+        try {
+            const info = typeof event.detail === "string" ? JSON.parse(event.detail) : event.detail;
+            window.evOwnerVoiceProfile = info;
+            if (info?.message && typeof setVoiceModeStatus === "function") {
+                setVoiceModeStatus(info.message, info.ok === false);
+            }
+        } catch (_) { /* ignore malformed bridge payload */ }
+    });
+    window.addEventListener("ev-native-screen-assist", () => {
+        if (!messageInput || !sendButton) return;
+        messageInput.value = "What is on my screen?";
+        sendButton.click();
+    });
     window.addEventListener("ev-native-command", (event) => {
         const command = String(event.detail || "").trim();
         if (!command || !messageInput || !sendButton) return;
+        if (lastNativeVoiceAttribution?.speaker === "background_speaker" && typeof setVoiceModeStatus === "function") {
+            setVoiceModeStatus("Background voice detected; privileged phone actions remain restricted to the owner.", false);
+        }
+        pendingNativeVoiceCommand = true;
         messageInput.value = command;
         sendButton.click();
     });
@@ -72,9 +118,9 @@ document.addEventListener("DOMContentLoaded", () => {
     let conversationStorageBlocked = false;
     let currentConversationId = null;
     let conversationSyncQueue = Promise.resolve();
-    const TTS_AUTO_READ_KEY = "kalki.tts.autoRead";
-    const TTS_VOICE_KEY = "kalki.tts.voiceURI";
-    const VOICE_INPUT_LANGUAGE_KEY = "kalki.voice.inputLanguage";
+    const TTS_AUTO_READ_KEY = "ev.tts.autoRead";
+    const TTS_VOICE_KEY = "ev.tts.voiceURI";
+    const VOICE_INPUT_LANGUAGE_KEY = "ev.voice.inputLanguage";
     const VOICE_STOP_PHRASES = new Set([
         "stop", "stop voice", "stop voice chat", "stop voice mode", "stop listening", "stop talking", "end voice chat", "end conversation", "voice off", "turn off voice", "turn off voice chat", "pause voice", "pause voice chat", "cancel voice", "cancel voice chat", "quit voice", "quit voice chat", "goodbye", "that's all", "that's enough",
         "aapu", "aapeyi", "aapey", "aapandi", "voice aapu", "voice aapeyi", "voice aapey", "voice aapandi", "chaalu", "chalu",
@@ -114,7 +160,7 @@ document.addEventListener("DOMContentLoaded", () => {
     // ---------------- "Hey EV" wake word (web, foreground only) ----------------
     // A browser can only listen while this page is open and on screen. It cannot listen from the
     // background or with the tab closed; that needs the Android app. Same storage key as Settings.
-    const WAKE_KEY = "kalki.wakeEnabled";
+    const WAKE_KEY = "ev.wakeEnabled";
     // Say it as two letters: "Hey E V" (heard as ev / e v / e.v. / e-v / ee vee). The name-like "Eve" / "Evie" is NOT accepted.
     const WAKE_PHRASE = /(?:^|[\s,.!?])(?:hey|hay|hai|hi|ok|okay|హే|హాయ్)[\s,.!?]+(?:e[\s'’.\-]*v|ee[\s'’.\-]*vee?|evee|ఈవీ|ఈవి|ఎవి)(?=$|[\s,.:;!?-])[\s,.:;!?-]*(.*)$/i;
     const WAKE_NEAR_MISS = /(?:^|[\s,.!?])(?:hey|hay|hai|hi|ok|okay)[\s,.!?]+(?:eve|evie|eeve|eva)(?=$|[\s,.:;!?-])/i;
@@ -124,7 +170,7 @@ document.addEventListener("DOMContentLoaded", () => {
     let wakeRestartTimer = null;
     let wakeFireTimer = null;
     let wakePendingCommand = "";
-    function conversationPreferences() { try { return Object.assign({}, JSON.parse(localStorage.getItem("kalki.preferences") || "{}"), JSON.parse(localStorage.getItem("kalki.conversation") || "{}")); } catch (_) { return {}; } }
+    function conversationPreferences() { try { return Object.assign({}, JSON.parse(localStorage.getItem("ev.preferences") || "{}"), JSON.parse(localStorage.getItem("ev.conversation") || "{}")); } catch (_) { return {}; } }
     async function analyzeInteraction(text) {
         try { const prefs = conversationPreferences(); const r = await fetch(INTERACTION_URL, {method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify({text, messages:readMemory().slice(-12), profile:{displayName:prefs.name||"", language:prefs.language||"auto", responseStyle:prefs.style||"short"}, preferences:{askFollowUps:prefs.followUps !== false}})}); return r.ok ? await r.json() : null; } catch (_) { return null; }
     }
@@ -268,6 +314,18 @@ document.addEventListener("DOMContentLoaded", () => {
                 line.textContent = `${event.kind}: ${event.message}`;
                 events.appendChild(line);
             }
+            if (Array.isArray(task.receipts) && task.receipts.length) {
+                for (const r of task.receipts.slice(-3)) {
+                    const line = document.createElement("p");
+                    line.textContent = `receipt (${r.toolId}): ${r.status}${r.summary ? ` — ${r.summary}` : ""}`;
+                    events.appendChild(line);
+                }
+            }
+            if (task.clocks && typeof task.clocks.totalMs === "number" && task.clocks.totalMs > 0) {
+                const line = document.createElement("p");
+                line.textContent = `timing: total ${task.clocks.totalMs}ms (model ${task.clocks.inferenceMs || 0}ms · device ${task.clocks.appResponseMs || 0}ms)`;
+                events.appendChild(line);
+            }
         }
         if (cancel) cancel.hidden = ["completed", "failed", "cancelled", "timed_out"].includes(task.status);
         if (approval) {
@@ -348,16 +406,52 @@ document.addEventListener("DOMContentLoaded", () => {
                 token: androidOwnerToken,
                 body: {
                     text,
+                    idempotencyKey: crypto.randomUUID(),
                     history: transcript.map((item) => ({ role: item.type === "user" ? "user" : "model", text: item.text })),
                     profile: { name: prefs.name || "", language: prefs.language || "auto", style: prefs.style || "short" },
-                    context: { timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone }
+                    context: {
+                        timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
+                        voice: voiceConversationActive || pendingNativeVoiceCommand,
+                        ...(lastNativeVoiceAttribution ? { voiceAttribution: lastNativeVoiceAttribution } : {}),
+                        fastRoute: true
+                    }
                 }
             });
             let task = created.task;
             taskId = task.id;
-            while (true) {
+            const TERMINAL_STATUSES = new Set(["completed", "failed", "cancelled", "timed_out", "unverified", "blocked", "partial", "expired"]);
+            async function followTaskViaSse() {
+                const res = await fetch(`${EV_BACKEND_BASE}/api/agent/tasks/${encodeURIComponent(taskId)}/stream`, {
+                    headers: { Authorization: `Bearer ${androidOwnerToken}`, Accept: "text/event-stream" }
+                });
+                if (!res.ok || !res.body) return false;
+                const reader = res.body.getReader();
+                const decoder = new TextDecoder();
+                let buf = "";
+                while (true) {
+                    const { value, done } = await reader.read();
+                    if (done) break;
+                    buf += decoder.decode(value, { stream: true });
+                    let sep;
+                    while ((sep = buf.indexOf("\n\n")) !== -1) {
+                        const frame = buf.slice(0, sep);
+                        buf = buf.slice(sep + 2);
+                        const dataLine = frame.split("\n").find((l) => l.startsWith("data:"));
+                        if (!dataLine) continue;
+                        try {
+                            task = JSON.parse(dataLine.slice(5).trim());
+                            renderMainAgentTask(card, task);
+                            if (TERMINAL_STATUSES.has(task.status)) return true;
+                        } catch (_) { /* ignore partial frame */ }
+                    }
+                }
+                return TERMINAL_STATUSES.has(task.status);
+            }
+            let streamedDone = false;
+            try { streamedDone = await followTaskViaSse(); } catch (_) { streamedDone = false; }
+            while (!streamedDone) {
                 renderMainAgentTask(card, task);
-                if (["completed", "failed", "cancelled", "timed_out"].includes(task.status)) break;
+                if (TERMINAL_STATUSES.has(task.status)) break;
                 await new Promise((resolve) => window.setTimeout(resolve, 1200));
                 const latest = await androidAgentRequest(`/tasks/${encodeURIComponent(taskId)}`, { token: androidOwnerToken });
                 task = latest.task;
@@ -442,12 +536,38 @@ document.addEventListener("DOMContentLoaded", () => {
         personalMemoryList.replaceChildren();
         try {
             const data = await androidAgentRequest("/memory", { token: androidOwnerToken });
-            personalMemoryStatus.textContent = data.persistence?.durable
-                ? "Saved memories are stored durably and separately from this conversation."
-                : "Persistent storage is not configured. EV will not save new personal memories.";
+            const memEnabled = data.settings?.enabled !== false;
+            personalMemoryStatus.textContent = !memEnabled
+                ? "Personal memory is currently disabled by owner settings."
+                : data.persistence?.durable
+                    ? "Saved memories are stored durably and separately from this conversation."
+                    : "Persistent storage is not configured. EV will not save new personal memories.";
+            const toggleBtn = document.createElement("button");
+            toggleBtn.type = "button";
+            toggleBtn.className = "api-key-clear";
+            toggleBtn.textContent = memEnabled ? "Disable personal memory" : "Enable personal memory";
+            toggleBtn.addEventListener("click", async () => {
+                if (!androidOwnerToken) return;
+                toggleBtn.disabled = true;
+                try {
+                    await androidAgentRequest("/memory/settings", {
+                        method: "POST",
+                        token: androidOwnerToken,
+                        body: { enabled: !memEnabled }
+                    });
+                    await loadPersonalMemories();
+                } catch (error) {
+                    personalMemoryStatus.textContent = error.message;
+                    toggleBtn.disabled = false;
+                }
+            });
+            personalMemoryList.appendChild(toggleBtn);
             for (const memory of data.memories || []) {
                 const row = document.createElement("div");
                 row.className = "android-device-row";
+                const meta = document.createElement("small");
+                meta.textContent = `${memory.type || "fact"} · ${memory.source || "user"} · importance ${memory.importance ?? 5}/10${memory.expiresAt ? ` · expires ${new Date(memory.expiresAt).toLocaleDateString()}` : ""}`;
+                row.appendChild(meta);
                 const editor = document.createElement("textarea");
                 editor.className = "api-key-input";
                 editor.rows = 2;
@@ -536,6 +656,7 @@ document.addEventListener("DOMContentLoaded", () => {
                 return;
             }
             await loadPersonalMemories();
+            await loadOwnerAutomationControls();
             try {
                 await syncCurrentConversation();
                 setAndroidDeviceStatus("Signed in. This owner session stays in page memory only.");
@@ -599,14 +720,18 @@ document.addEventListener("DOMContentLoaded", () => {
         if (!androidAgentStatus) return;
         androidAgentApproval?.replaceChildren();
         if (androidAgentApproval) androidAgentApproval.hidden = true;
+        const canonical = task?.taskState || task?.canonicalStatus || task?.status || "unknown";
         if (task?.status === "awaiting_approval" && task.pendingApproval) {
             const approval = task.pendingApproval;
-            androidAgentStatus.textContent = `EV paused for your approval: ${approval.summary}.`;
+            androidAgentStatus.textContent = `EV paused (${canonical}) for your approval: ${approval.summary}.`;
             if (!androidAgentApproval) return;
             androidAgentApproval.hidden = false;
             const explanation = document.createElement("p");
             explanation.textContent = approval.reason || "This Android action requires your explicit approval.";
             androidAgentApproval.appendChild(explanation);
+            const detail = document.createElement("small");
+            detail.textContent = `Tool: ${approval.tool}${approval.target ? ` · Target: ${approval.target}` : ""}${approval.expiresAt ? ` · Expires: ${new Date(approval.expiresAt).toLocaleTimeString()}` : ""}`;
+            androidAgentApproval.appendChild(detail);
             for (const [decision, label] of [["approve", "Approve once"], ["reject", "Decline"]]) {
                 const button = document.createElement("button");
                 button.type = "button";
@@ -616,11 +741,24 @@ document.addEventListener("DOMContentLoaded", () => {
                 androidAgentApproval.appendChild(button);
             }
         } else if (task?.status === "completed") {
-            androidAgentStatus.textContent = task.result?.text || "EV completed the Android task without a text response.";
-        } else if (task?.status === "failed") {
-            androidAgentStatus.textContent = task.error?.message || "The Android task failed.";
+            const prefix = canonical === "unverified" ? "[Unverified outcome] " : canonical === "partial" ? "[Partial] " : "";
+            androidAgentStatus.textContent = prefix + (task.result?.text || "EV completed the Android task without a text response.");
+        } else if (task?.status === "failed" || task?.status === "unverified") {
+            androidAgentStatus.textContent = `[${canonical}] ${task.error?.message || "The Android task did not complete."}`;
         } else {
-            androidAgentStatus.textContent = `Android task status: ${task?.status || "unknown"}.`;
+            androidAgentStatus.textContent = `Android task status: ${canonical}.`;
+        }
+        if (androidAgentApproval && Array.isArray(task?.receipts) && task.receipts.length) {
+            const list = document.createElement("div");
+            list.className = "android-receipts";
+            for (const r of task.receipts.slice(-6)) {
+                const item = document.createElement("small");
+                item.style.display = "block";
+                item.textContent = `• ${r.toolId}: ${r.status}${r.summary ? ` — ${r.summary}` : ""}`;
+                list.appendChild(item);
+            }
+            androidAgentApproval.hidden = false;
+            androidAgentApproval.appendChild(list);
         }
     }
 
@@ -883,11 +1021,20 @@ async function askGemini(interaction = null) {
 
     function stopSpeaking(resumeVoice = true) {
         if ("speechSynthesis" in window) window.speechSynthesis.cancel();
+        try { window.EVNative?.cancelSpeech?.(); } catch (_) { /* Optional native bridge. */ }
         resetSpeakButton();
         if (resumeVoice && voiceConversationActive) scheduleVoiceListening(350);
     }
 
     function speak(text, button = null) {
+        if (window.EVNative?.speakText && (!("speechSynthesis" in window) || wakeEnabled)) {
+            stopSpeaking(false);
+            clearVoiceIdleTimer();
+            const speechText = String(text).replace(/\bEV\b/g, "E V");
+            try { window.EVNative.speakText(speechText); } catch (_) { /* ignore */ }
+            if (voiceConversationActive) scheduleVoiceListening(750);
+            return;
+        }
         if (!("speechSynthesis" in window) || !("SpeechSynthesisUtterance" in window)) {
             if (ttsStatus) ttsStatus.textContent = "Text-to-speech is not supported by this browser.";
             if (voiceConversationActive) scheduleVoiceListening(500);
@@ -1195,11 +1342,21 @@ async function askGemini(interaction = null) {
             finishVoiceTurn();
             return;
         }
-        if (androidOwnerToken && /\b(?:search (?:the )?web|web search|find current|open|launch|list|show)\b.*\b(?:web|phone|android|app|apps|youtube|current|latest)\b/i.test(commandText)) {
-            await runMainAgentTask(userText);
+        const isTeluguDeviceCommand = /(?:వెనక్కి|బ్యాక్|హోమ్|స్క్రీన్|వాల్యూమ్|ఓపెన్|తెరువు|వెతుకు|యూట్యూబ్|సెట్టింగ్స్)/.test(userText);
+        if (androidOwnerToken && (
+            isTeluguDeviceCommand ||
+            /\b(?:search (?:the )?web|web search|find current|open|launch|start|list|show|tap|click|long press|scroll|swipe|go back|go home|recents|notifications|quick settings|settings|volume|mute|unmute|play|pause|next track|previous track|capture screen|what(?:'s| is) on (?:my )?screen|read (?:my )?screen|youtube|weather|news|time|schedule|routine|again|a little more)\b/i.test(commandText)
+        )) {
+            try {
+                await runMainAgentTask(userText);
+            } finally {
+                pendingNativeVoiceCommand = false;
+                lastNativeVoiceAttribution = null;
+            }
             finishVoiceTurn();
             return;
         }
+        pendingNativeVoiceCommand = false;
         const desktopAction = detectDesktopAction(commandText);
         if (desktopAction) {
             showDesktopApprovalCard(desktopAction);
@@ -1238,7 +1395,7 @@ async function askGemini(interaction = null) {
         messageInput.disabled = true;
         sendButton.disabled = true;
         sendButton.textContent = "...";
-        publishKalkiAssistantState("solving");
+        publishEVAssistantState("solving");
 
         try {
             const interaction = await analyzeInteraction(userText);
@@ -1250,7 +1407,7 @@ async function askGemini(interaction = null) {
             showMessage("SYSTEM", error.message, "ai");
             if (voiceConversationActive) stopVoiceConversation(true, "Voice chat paused because EV could not answer. Tap the mic to retry.");
         } finally {
-            publishKalkiAssistantState("idle");
+            publishEVAssistantState("idle");
             messageInput.disabled = false;
             sendButton.disabled = false;
             sendButton.textContent = "SEND";
@@ -1396,9 +1553,9 @@ async function startNewConversation() {
             processing: Boolean(active && voiceTurnPending),
             status: String(message || "")
         };
-        window.kalkiVoiceState = voiceState;
-        window.dispatchEvent(new CustomEvent("kalki:voice-state", { detail: voiceState }));
-        if (active) window.ensureKalkiEffects?.();
+        window.evVoiceState = voiceState;
+        window.dispatchEvent(new CustomEvent("ev:voice-state", { detail: voiceState }));
+        if (active) window.ensureEVEffects?.();
         if (voiceModeStatus) {
             voiceModeStatus.textContent = message;
             voiceModeStatus.classList.toggle("is-active", active);
@@ -1602,11 +1759,21 @@ async function startNewConversation() {
         wakeEnabled = Boolean(on);
         try { localStorage.setItem(WAKE_KEY, String(wakeEnabled)); } catch (_) { /* storage blocked */ }
         updateWakeButton();
+        if (window.EVNative?.enableWakeWord && window.EVNative?.disableWakeWord) {
+            try {
+                if (wakeEnabled) window.EVNative.enableWakeWord();
+                else window.EVNative.disableWakeWord();
+            } catch (_) { /* ignore */ }
+        }
         if (wakeEnabled) {
             if (!wakeRecognition) {
-                wakeEnabled = false;
-                updateWakeButton();
-                setVoiceModeStatus("Wake word needs Chrome or Edge.", false);
+                if (!window.EVNative?.enableWakeWord) {
+                    wakeEnabled = false;
+                    updateWakeButton();
+                    setVoiceModeStatus("Wake word needs Chrome, Edge, or the EV Android app.", false);
+                    return;
+                }
+                setVoiceModeStatus("Native “Hey EV” listener active.", false);
                 return;
             }
             if (!voiceConversationActive) beginWakeListening(); // called from a tap so the mic permission prompt can show
@@ -1812,6 +1979,7 @@ async function startNewConversation() {
                 const language = voiceInputLanguage.value === "te-IN" ? "te-IN" : "en-IN";
                 try { localStorage.setItem(VOICE_INPUT_LANGUAGE_KEY, language); } catch (_) { /* Session-only preference. */ }
                 if (recognition) recognition.lang = language;
+                try { window.EVNative?.setVoiceLanguage?.(language); } catch (_) { /* Optional native bridge. */ }
                 if (voiceConversationActive) {
                     if (isListening && recognition) recognition.stop();
                     else scheduleVoiceListening(150);
@@ -1939,6 +2107,243 @@ async function startNewConversation() {
     });
 
     
+    async function loadOwnerAutomationControls() {
+        if (!androidOwnerToken) return;
+        try {
+            const [notesRes, schedRes, notifRes, histRes, routineRes] = await Promise.all([
+                androidAgentRequest("/app-notes", { token: androidOwnerToken }),
+                androidAgentRequest("/schedules", { token: androidOwnerToken }),
+                androidAgentRequest("/notifications", { token: androidOwnerToken }),
+                androidAgentRequest("/commands/history", { token: androidOwnerToken }),
+                androidAgentRequest("/routines", { token: androidOwnerToken }),
+            ]);
+            if (appNoteList) {
+                appNoteList.replaceChildren();
+                const items = notesRes.appNotes || [];
+                if (!items.length) appNoteList.textContent = "No per-app notes saved yet.";
+                for (const item of items) {
+                    const row = document.createElement("div");
+                    row.className = "android-device-row";
+                    const span = document.createElement("span");
+                    span.textContent = `${item.app}: ${(item.notes || []).join(" · ")}`;
+                    const del = document.createElement("button");
+                    del.type = "button";
+                    del.className = "api-key-clear";
+                    del.textContent = "Remove";
+                    del.addEventListener("click", async () => {
+                        await androidAgentRequest("/app-notes", { method: "DELETE", token: androidOwnerToken, body: { app: item.app } });
+                        await loadOwnerAutomationControls();
+                    });
+                    row.append(span, del);
+                    appNoteList.appendChild(row);
+                }
+            }
+            if (scheduleList) {
+                scheduleList.replaceChildren();
+                const items = schedRes.schedules || [];
+                if (!items.length) scheduleList.textContent = "No scheduled tasks yet.";
+                for (const s of items) {
+                    const row = document.createElement("div");
+                    row.className = "android-device-row";
+                    const span = document.createElement("span");
+                    span.textContent = `${s.title} (${s.kind} · ${s.status}) · next ${s.nextRunAt ? new Date(s.nextRunAt).toLocaleString() : "none"}`;
+                    const toggle = document.createElement("button");
+                    toggle.type = "button";
+                    toggle.className = "api-key-clear";
+                    toggle.textContent = s.status === "paused" ? "Resume" : "Pause";
+                    toggle.addEventListener("click", async () => {
+                        const op = s.status === "paused" ? "resume" : "pause";
+                        await androidAgentRequest(`/schedules/${encodeURIComponent(s.id)}/${op}`, { method: "POST", token: androidOwnerToken, body: {} });
+                        await loadOwnerAutomationControls();
+                    });
+                    row.append(span, toggle);
+                    scheduleList.appendChild(row);
+                }
+            }
+            if (routineList) {
+                routineList.replaceChildren();
+                const items = routineRes.routines || [];
+                if (!items.length) routineList.textContent = "No saved routines yet.";
+                for (const r of items) {
+                    const row = document.createElement("div");
+                    row.className = "android-device-row";
+                    const span = document.createElement("span");
+                    span.textContent = `${r.title} · ${r.steps.length} step${r.steps.length === 1 ? "" : "s"}`;
+                    const run = document.createElement("button");
+                    run.type = "button";
+                    run.className = "api-key-save";
+                    run.textContent = "Run";
+                    run.addEventListener("click", async () => {
+                        run.disabled = true;
+                        try {
+                            await androidAgentRequest(`/routines/${encodeURIComponent(r.id)}/run`, { method: "POST", token: androidOwnerToken, body: {} });
+                            span.textContent = `${r.title} · started`;
+                        } catch (error) {
+                            span.textContent = error.message;
+                        } finally {
+                            run.disabled = false;
+                        }
+                    });
+                    const del = document.createElement("button");
+                    del.type = "button";
+                    del.className = "api-key-clear";
+                    del.textContent = "Delete";
+                    del.addEventListener("click", async () => {
+                        del.disabled = true;
+                        try {
+                            await androidAgentRequest(`/routines/${encodeURIComponent(r.id)}`, { method: "DELETE", token: androidOwnerToken });
+                            await loadOwnerAutomationControls();
+                        } catch (error) {
+                            span.textContent = error.message;
+                            del.disabled = false;
+                        }
+                    });
+                    row.append(span, run, del);
+                    routineList.appendChild(row);
+                }
+            }
+            if (notifOptInToggle) notifOptInToggle.checked = Boolean(notifRes.settings?.enabled && notifRes.settings?.allowContextRead);
+            if (notifList) {
+                const items = notifRes.notifications || [];
+                notifList.textContent = notifRes.settings?.enabled
+                    ? (items.length ? items.slice(0, 5).map((n) => `[${n.app}] ${n.title}: ${n.body}`).join(" | ") : "Opt-in enabled; no redacted notifications yet.")
+                    : "Notifications disabled.";
+            }
+            if (commandHistoryList) {
+                const items = histRes.history || [];
+                commandHistoryList.replaceChildren();
+                if (!items.length) commandHistoryList.textContent = "No recent commands yet.";
+                for (const h of items.slice(0, 8)) {
+                    const p = document.createElement("p");
+                    p.textContent = `${h.text} → ${h.canonicalStatus}${h.fastRoute ? ` [${h.fastRoute}]` : ""}`;
+                    commandHistoryList.appendChild(p);
+                }
+            }
+        } catch (_) { /* ignore when signed out or partial */ }
+    }
+
+    appNoteSaveButton?.addEventListener("click", async () => {
+        if (!androidOwnerToken) return;
+        const app = appNotePackage?.value.trim() || "";
+        const note = appNoteText?.value.trim() || "";
+        if (!app || !note) return;
+        appNoteSaveButton.disabled = true;
+        try {
+            await androidAgentRequest("/app-notes", { method: "POST", token: androidOwnerToken, body: { app, note } });
+            if (appNoteText) appNoteText.value = "";
+            await loadOwnerAutomationControls();
+        } catch (error) {
+            if (appNoteList) appNoteList.textContent = error.message;
+        } finally {
+            appNoteSaveButton.disabled = false;
+        }
+    });
+
+    scheduleCreateButton?.addEventListener("click", async () => {
+        if (!androidOwnerToken) return;
+        const title = scheduleTitleInput?.value.trim() || "";
+        const prompt = schedulePromptInput?.value.trim() || "";
+        if (!title || !prompt) return;
+        scheduleCreateButton.disabled = true;
+        try {
+            await androidAgentRequest("/schedules", {
+                method: "POST",
+                token: androidOwnerToken,
+                body: { title, prompt, kind: "daily", timeOfDay: "09:00", timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC" },
+            });
+            if (scheduleTitleInput) scheduleTitleInput.value = "";
+            if (schedulePromptInput) schedulePromptInput.value = "";
+            await loadOwnerAutomationControls();
+        } catch (error) {
+            if (scheduleList) scheduleList.textContent = error.message;
+        } finally {
+            scheduleCreateButton.disabled = false;
+        }
+    });
+
+    routineSaveButton?.addEventListener("click", async () => {
+        if (!androidOwnerToken) return;
+        const title = routineTitleInput?.value.trim() || "";
+        const steps = (routineStepsInput?.value || "").split("\n").map((s) => s.trim()).filter(Boolean).slice(0, 10);
+        if (!title || !steps.length) return;
+        routineSaveButton.disabled = true;
+        try {
+            await androidAgentRequest("/routines", {
+                method: "POST",
+                token: androidOwnerToken,
+                body: { title, steps, timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC" },
+            });
+            if (routineTitleInput) routineTitleInput.value = "";
+            if (routineStepsInput) routineStepsInput.value = "";
+            await loadOwnerAutomationControls();
+        } catch (error) {
+            if (routineList) routineList.textContent = error.message;
+        } finally {
+            routineSaveButton.disabled = false;
+        }
+    });
+
+    scheduleTickButton?.addEventListener("click", async () => {
+        if (!androidOwnerToken) return;
+        scheduleTickButton.disabled = true;
+        try {
+            await androidAgentRequest("/schedules/tick", { method: "POST", token: androidOwnerToken, body: {} });
+            await loadOwnerAutomationControls();
+        } finally {
+            scheduleTickButton.disabled = false;
+        }
+    });
+
+    notifOptInToggle?.addEventListener("change", async () => {
+        if (!androidOwnerToken) return;
+        const enabled = Boolean(notifOptInToggle.checked);
+        await androidAgentRequest("/notifications/settings", {
+            method: "POST",
+            token: androidOwnerToken,
+            body: { enabled, allowContextRead: enabled },
+        });
+        await loadOwnerAutomationControls();
+    });
+
+    window.addEventListener("ev-native-permission-denied", () => {
+        setWakeEnabled(false, "Microphone or notification permission was denied.");
+    });
+
+    window.addEventListener("ev-native-file-selected", (event) => {
+        let info;
+        try { info = typeof event.detail === "string" ? JSON.parse(event.detail) : event.detail; } catch (_) { return; }
+        if (!info || info.error) return;
+        const previewText = info.preview ? `\n\n${info.preview}` : "";
+        if (messageInput) {
+            messageInput.value = `Review selected file "${info.name}" (${info.mimeType}):${previewText}`.slice(0, 3500);
+            messageInput.focus();
+        }
+    });
+
+    window.addEventListener("ev-native-voice-state", (event) => {
+        let stateObj;
+        try { stateObj = typeof event.detail === "string" ? JSON.parse(event.detail) : event.detail; } catch (_) { return; }
+        if (!stateObj) return;
+        const nativeActive = stateObj.state !== "stopped" && stateObj.state !== "permission_revoked";
+        const nativeVoiceState = {
+            active: nativeActive,
+            listening: Boolean(stateObj.listening),
+            processing: stateObj.state === "command_captured",
+            speaking: Boolean(stateObj.speaking),
+            rmsDb: typeof stateObj.rmsDb === "number" ? stateObj.rmsDb : -60,
+            status: stateObj.state || ""
+        };
+        window.evVoiceState = nativeVoiceState;
+        window.dispatchEvent(new CustomEvent("ev:voice-state", { detail: nativeVoiceState }));
+        if (!voiceModeStatus) return;
+        if (stateObj.state === "permission_revoked") {
+            setVoiceModeStatus("Microphone permission was revoked. Grant microphone access in Android Settings to use voice.", true);
+        } else if (stateObj.state === "listening_command") {
+            setVoiceModeStatus(`Listening for command (${stateObj.language || "en-IN"})…`, false);
+        } else if (stateObj.state === "speaking") {
+            setVoiceModeStatus("EV speaking… speak or tap Stop to interrupt.", false);
+        }
+    });
     if (clearButton) clearButton.addEventListener("click", clearChat);
     document.getElementById("new-chat-btn")?.addEventListener("click", startNewConversation);
     if (micButton) micButton.addEventListener("click", toggleVoice);

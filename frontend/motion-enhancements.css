@@ -1,8 +1,8 @@
-/* KALKI motion layer: lightweight CSS adaptations inspired by Libraries.dev effects.
+/* EV motion layer: lightweight CSS adaptations inspired by Libraries.dev effects.
    Keep the app dependency-free and friendly to reduced-motion settings. */
 :root {
-  --kalki-motion-ease: cubic-bezier(.2,.75,.25,1);
-  --kalki-motion-accent: #ff3d4a;
+  --ev-motion-ease: cubic-bezier(.2,.75,.25,1);
+  --ev-motion-accent: #ff3d4a;
 }
 
 /* Orb: a calm, breathing welcome mark; the voice orb keeps its existing
@@ -10,7 +10,7 @@
 .welcome-orb {
   position: relative;
   isolation: isolate;
-  animation: kalki-orb-float 5.6s ease-in-out infinite;
+  animation: ev-orb-float 5.6s ease-in-out infinite;
   box-shadow: 0 12px 35px #dd5f6822, 0 0 24px #ff3d4a12;
 }
 .welcome-orb::before {
@@ -21,13 +21,13 @@
   border: 1px solid #ff3d4a35;
   border-radius: 24px;
   opacity: .45;
-  animation: kalki-orb-halo 4.2s ease-in-out infinite;
+  animation: ev-orb-halo 4.2s ease-in-out infinite;
 }
-@keyframes kalki-orb-float {
+@keyframes ev-orb-float {
   0%, 100% { transform: translateY(0); }
   50% { transform: translateY(-4px); }
 }
-@keyframes kalki-orb-halo {
+@keyframes ev-orb-halo {
   0%, 100% { transform: scale(.96); opacity: .24; }
   50% { transform: scale(1.06); opacity: .62; }
 }
@@ -36,7 +36,7 @@
 .composer {
   position: relative;
   isolation: isolate;
-  transition: box-shadow .22s var(--kalki-motion-ease), border-color .22s ease;
+  transition: box-shadow .22s var(--ev-motion-ease), border-color .22s ease;
 }
 .composer::before {
   content: "";
@@ -56,9 +56,9 @@
 }
 .composer:focus-within::before {
   opacity: .9;
-  animation: kalki-beam-sweep 2.6s linear infinite;
+  animation: ev-beam-sweep 2.6s linear infinite;
 }
-@keyframes kalki-beam-sweep {
+@keyframes ev-beam-sweep {
   from { transform: translateX(0); }
   to { transform: translateX(min(68vw, 500px)); }
 }
@@ -71,7 +71,7 @@
 .voice-mode-actions button,
 .creator-primary,
 .social-primary {
-  transition: transform .18s var(--kalki-motion-ease), box-shadow .2s ease,
+  transition: transform .18s var(--ev-motion-ease), box-shadow .2s ease,
               background-color .2s ease, border-color .2s ease;
   transform-origin: center;
 }
@@ -86,9 +86,9 @@
 }
 .voice-conversation-toggle[aria-pressed="true"] {
   box-shadow: 0 0 0 4px #ff3d4a20, 0 0 18px #ff3d4a38;
-  animation: kalki-soft-pulse 1.8s ease-in-out infinite;
+  animation: ev-soft-pulse 1.8s ease-in-out infinite;
 }
-@keyframes kalki-soft-pulse {
+@keyframes ev-soft-pulse {
   0%, 100% { box-shadow: 0 0 0 3px #ff3d4a18, 0 0 14px #ff3d4a24; }
   50% { box-shadow: 0 0 0 6px #ff3d4a10, 0 0 23px #ff3d4a42; }
 }
@@ -110,7 +110,7 @@
   pointer-events: none;
 }
 @media (hover: hover) {
-  .send-button:hover::after { animation: kalki-metal-sheen .72s ease-out; }
+  .send-button:hover::after { animation: ev-metal-sheen .72s ease-out; }
   .send-button:hover { box-shadow: 0 5px 18px #e15c643d; }
   .suggestions button:hover,
   .tool-grid button:hover,
@@ -118,7 +118,7 @@
   .creator-primary:hover,
   .social-primary:hover { transform: translateY(-2px); }
 }
-@keyframes kalki-metal-sheen {
+@keyframes ev-metal-sheen {
   0% { transform: translateX(0) rotate(22deg); opacity: 0; }
   18% { opacity: .8; }
   100% { transform: translateX(390%) rotate(22deg); opacity: 0; }
@@ -127,7 +127,7 @@
 /* Image: gentle depth on the logo and any shared image preview. */
 .brand-mark img,
 .share-files img {
-  transition: transform .24s var(--kalki-motion-ease), filter .24s ease;
+  transition: transform .24s var(--ev-motion-ease), filter .24s ease;
   transform-style: preserve-3d;
 }
 @media (hover: hover) {
@@ -139,17 +139,17 @@
 }
 
 /* Motion polish for incoming content and interactive cards. */
-.chat .msg { animation: kalki-message-in .22s var(--kalki-motion-ease) both; }
+.chat .msg { animation: ev-message-in .22s var(--ev-motion-ease) both; }
 .share-preview,
 .creator-output:not([hidden]),
 .social-preview:not([hidden]) {
-  animation: kalki-panel-in .26s var(--kalki-motion-ease) both;
+  animation: ev-panel-in .26s var(--ev-motion-ease) both;
 }
 .agent-card,
 .workflow-card,
 .social-card,
 .workspace-card {
-  transition: transform .2s var(--kalki-motion-ease),
+  transition: transform .2s var(--ev-motion-ease),
               border-color .2s ease, box-shadow .2s ease, background-color .2s ease;
 }
 @media (hover: hover) {
@@ -165,11 +165,11 @@
   outline: 2px solid #ff3d4a88;
   outline-offset: 2px;
 }
-@keyframes kalki-message-in {
+@keyframes ev-message-in {
   from { opacity: 0; transform: translateY(7px) scale(.99); }
   to { opacity: 1; transform: translateY(0) scale(1); }
 }
-@keyframes kalki-panel-in {
+@keyframes ev-panel-in {
   from { opacity: 0; transform: translateY(8px); }
   to { opacity: 1; transform: translateY(0); }
 }

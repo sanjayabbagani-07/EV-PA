@@ -15,7 +15,7 @@ await copyFile(rootIndex, path.join(repo, 'index.html'));
 const outAssets = path.join(repo, 'assets', 'ev-site');
 await rm(outAssets, { recursive: true, force: true });
 await mkdir(path.dirname(outAssets), { recursive: true });
-await cp(path.join(dist, 'assets', 'kalki-site'), outAssets, { recursive: true });
+await cp(path.join(dist, 'assets', 'ev-site'), outAssets, { recursive: true });
 const effectsEntry = path.join(effectsDist, 'assistant-effects.html');
 try {
   await readFile(effectsEntry, 'utf8');

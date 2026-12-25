@@ -1,0 +1,112 @@
+name: Android signed release
+
+# Builds a signed, non-debuggable release APK of EV.
+# Run it from the Actions tab ("Run workflow") or by pushing a tag like v0.6.0.
+# Setup steps are in docs/PLAY_PROTECT_AND_SIGNING.md.
+
+on:
+  workflow_dispatch:
+    inputs:
+      ev_start_url:
+        description: "HTTPS URL of your deployed EV frontend (directory URL, ends with /). Blank = repo variable EV_START_URL, then the build default."
+        required: false
+        default: ""
+      ev_backend_url:
+        description: "HTTPS origin of your deployed EV backend (no path). Blank = repo variable EV_BACKEND_URL, then the build default."
+        required: false
+        default: ""
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: read
+
+jobs:
+  release:
+    name: Build signed release APK
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Set up Gradle 8.9
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.9"
+
+      - name: Set up Android SDK 35
+        uses: android-actions/setup-android@v3
+        with:
+          packages: "platforms;android-35 build-tools;35.0.0"
+
+      - name: Decode release keystore
+        env:
+          EV_RELEASE_KEYSTORE_BASE64: ${{ secrets.EV_RELEASE_KEYSTORE_BASE64 }}
+        run: |
+          if [ -z "$EV_RELEASE_KEYSTORE_BASE64" ]; then
+            echo "::error::Secret EV_RELEASE_KEYSTORE_BASE64 is not set. See docs/PLAY_PROTECT_AND_SIGNING.md."
+            exit 1
+          fi
+          echo "$EV_RELEASE_KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/ev-release.jks"
+          echo "EV_RELEASE_STORE_FILE=$RUNNER_TEMP/ev-release.jks" >> "$GITHUB_ENV"
+
+      - name: Resolve frontend and backend URLs
+        env:
+          INPUT_START: ${{ github.event.inputs.ev_start_url }}
+          INPUT_BACKEND: ${{ github.event.inputs.ev_backend_url }}
+          VAR_START: ${{ vars.EV_START_URL }}
+          VAR_BACKEND: ${{ vars.EV_BACKEND_URL }}
+        run: |
+          START="${INPUT_START:-$VAR_START}"
+          BACKEND="${INPUT_BACKEND:-$VAR_BACKEND}"
+          # Only export when set: an empty value would fail the build's HTTPS validation.
+          if [ -n "$START" ]; then echo "EV_START_URL=$START" >> "$GITHUB_ENV"; fi
+          if [ -n "$BACKEND" ]; then echo "EV_BACKEND_URL=$BACKEND" >> "$GITHUB_ENV"; fi
+          echo "Frontend URL: ${START:-<build default>}"
+          echo "Backend URL:  ${BACKEND:-<build default>}"
+
+      - name: Build signed release APK
+        env:
+          EV_RELEASE_STORE_PASSWORD: ${{ secrets.EV_RELEASE_STORE_PASSWORD }}
+          EV_RELEASE_KEY_ALIAS: ${{ secrets.EV_RELEASE_KEY_ALIAS }}
+          EV_RELEASE_KEY_PASSWORD: ${{ secrets.EV_RELEASE_KEY_PASSWORD }}
+        run: gradle --no-daemon -p android :app:assembleRelease
+
+      - name: Verify signature, package ID and non-debuggable flag
+        run: |
+          set -euo pipefail
+          APK=android/app/build/outputs/apk/release/app-release.apk
+          BT="$ANDROID_HOME/build-tools/35.0.0"
+          test -f "$APK"
+          "$BT/apksigner" verify --verbose --print-certs "$APK"
+          BADGING="$("$BT/aapt2" dump badging "$APK")"
+          echo "$BADGING" | grep -E "^package:"
+          echo "$BADGING" | grep -q "name='com.evassistant.mobile'" \
+            || { echo "::error::Unexpected package ID"; exit 1; }
+          if echo "$BADGING" | grep -q "application-debuggable"; then
+            echo "::error::APK is debuggable; refusing to publish."
+            exit 1
+          fi
+          cp "$APK" EV-release.apk
+          sha256sum EV-release.apk | tee EV-release.apk.sha256
+
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: ev-android-release
+          path: |
+            EV-release.apk
+            EV-release.apk.sha256
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Remove keystore from runner
+        if: always()
+        run: rm -f "$RUNNER_TEMP/ev-release.jks"

@@ -23,9 +23,61 @@ test('PostgreSQL migrations are idempotent under concurrent startup', {
   try {
     await Promise.all([first.initialize(), second.initialize()]);
     const { rows } = await pool.query('SELECT version FROM ev_agent_schema_migrations ORDER BY version');
-    assert.deepEqual(rows.map(({ version }) => version), [1, 2]);
+    assert.deepEqual(rows.map(({ version }) => version), [1, 2, 3, 4]);
   } finally {
     await Promise.all([first.close(), second.close(), pool.end()]);
+  }
+});
+
+test('PostgreSQL migration 004 safely migrates legacy audit-kind routines, preserves audit rows, and is repeatable', {
+  skip: !process.env.TEST_DATABASE_URL && 'Set TEST_DATABASE_URL to run PostgreSQL migration tests.',
+}, async () => {
+  const { readFile } = await import('node:fs/promises');
+  const { dirname, join } = await import('node:path');
+  const { fileURLToPath } = await import('node:url');
+  const migrationsDir = join(dirname(fileURLToPath(import.meta.url)), '../migrations');
+  const migrationSql = await readFile(join(migrationsDir, '004_routine_kind.sql'), 'utf8');
+
+  const pool = new pg.Pool({ connectionString: process.env.TEST_DATABASE_URL });
+  const store = new PostgresStore({ connectionString: process.env.TEST_DATABASE_URL });
+  const suffix = crypto.randomUUID();
+  const ownerId = `routine-test-${suffix}`;
+  const legacyRoutineId = `legacy-routine-${suffix}`;
+  const realAuditId = `audit-entry-${suffix}`;
+  const nowIso = new Date().toISOString();
+  try {
+    await store.initialize();
+    // Simulate a pre-004 routine row stored under kind='audit' alongside a genuine audit row.
+    await pool.query(
+      "INSERT INTO ev_agent_records (kind, id, owner_id, status, data, created_at, updated_at) VALUES ('audit', $1, $2, 'active', $3::jsonb, $4, $4)",
+      [legacyRoutineId, ownerId, JSON.stringify({ id: legacyRoutineId, userId: ownerId, recordType: 'routine', title: 'Legacy Routine', steps: ['Get time'], timeZone: 'UTC', createdAt: nowIso, updatedAt: nowIso }), nowIso],
+    );
+    await pool.query(
+      "INSERT INTO ev_agent_records (kind, id, owner_id, status, data, created_at, updated_at) VALUES ('audit', $1, $2, 'active', $3::jsonb, $4, $4)",
+      [realAuditId, ownerId, JSON.stringify({ id: realAuditId, recordType: 'app_note', app: 'YouTube', notes: ['Keep'] }), nowIso],
+    );
+
+    // Apply migration 004 twice to confirm repeatability / idempotency.
+    await pool.query(migrationSql);
+    await pool.query(migrationSql);
+
+    const moved = await store.getRoutine(legacyRoutineId, ownerId);
+    assert.equal(moved?.title, 'Legacy Routine');
+
+    const auditCheck = await pool.query("SELECT kind FROM ev_agent_records WHERE id = $1 AND owner_id = $2", [realAuditId, ownerId]);
+    assert.equal(auditCheck.rows[0]?.kind, 'audit');
+
+    const freshId = crypto.randomUUID();
+    const created = await store.createRoutine({ id: freshId, userId: ownerId, title: 'Morning', steps: ['Check weather'], timeZone: 'Asia/Kolkata', createdAt: nowIso, updatedAt: nowIso });
+    assert.equal(created.id, freshId);
+    const listed = await store.listRoutines(ownerId);
+    assert.equal(listed.length, 2);
+    assert.equal(await store.deleteRoutine(freshId, ownerId), true);
+    assert.equal(await store.getRoutine(freshId, ownerId), null);
+    assert.equal(await store.deleteRoutine(legacyRoutineId, ownerId), true);
+  } finally {
+    await pool.query('DELETE FROM ev_agent_records WHERE owner_id = $1', [ownerId]);
+    await Promise.all([store.close(), pool.end()]);
   }
 });
 

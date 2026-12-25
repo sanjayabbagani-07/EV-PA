@@ -198,10 +198,12 @@ test('Android UI tools require Accessibility and reject sensitive text targets',
   assert.equal(denied.decision, 'deny');
   assert.equal(otp.decision, 'deny');
   assert.equal(sensitiveSearch.decision, 'deny');
-  assert.deepEqual(consequentialTaps, ['confirm', 'confirm', 'confirm']);
+  // Taps are confirmed on the phone, which sees the real app and label.
+  assert.equal(deleteTool.deviceConfirms, true);
+  assert.deepEqual(consequentialTaps, ['allow', 'allow', 'allow']);
   assert.equal(invalidSearchSubmit, 'deny');
   assert.equal(ambiguousSearchSubmit, 'deny');
-  assert.equal(lowRiskTap, 'confirm');
+  assert.equal(lowRiskTap, 'allow');
   assert.equal(evaluate(typeText, { target: 'Search', text: 'charging stations' }, {}).decision, 'allow');
 });
 

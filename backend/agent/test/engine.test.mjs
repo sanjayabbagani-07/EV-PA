@@ -343,7 +343,7 @@ test('Android search queries are not persisted in task execution previews', asyn
   assert.match(task.executions[0].args, /\[not stored\]/);
 });
 
-test('generic Android taps wait for explicit approval before a device command is queued', async () => {
+test('Android taps reach the phone marked for its own confirmation, and a refusal there ends the task', async () => {
   const tapElement = androidTools.find((tool) => tool.name === 'android.tap_element');
   const ctx = makeEngine({
     script: [
@@ -366,31 +366,22 @@ test('generic Android taps wait for explicit approval before a device command is
   });
 
   const task = await ctx.engine.startTask({ userId: 'owner', text: 'Tap the Continue button.' });
-  await ctx.engine.run(task.id);
-  assert.equal(task.status, 'awaiting_approval');
-  assert.match((await ctx.engine.view(task)).pendingApproval.summary, /Continue/);
-  assert.equal(await ctx.store.claimNextDeviceCommand(deviceId, ctx.clock.now()), null);
-
-  const approval = await ctx.engine.resolveApproval({
-    approvalId: task.pendingApprovalId,
-    userId: 'owner',
-    decision: 'approve',
-  });
-  const resumed = approval.resume();
+  const running = ctx.engine.run(task.id);
   let command = null;
-  for (let i = 0; i < 20 && !command; i++) {
+  for (let n = 0; n < 50 && !command; n++) {
     await new Promise((resolve) => setTimeout(resolve, 0));
     command = await ctx.store.claimNextDeviceCommand(deviceId, ctx.clock.now());
   }
   assert.equal(command.action, 'tap_element');
+  assert.equal(command.arguments.gate, 'device');
   await ctx.store.completeDeviceCommand(deviceId, command.id, {
-    ok: true,
-    data: { actionInitiated: true },
+    ok: false,
+    error: { code: 'USER_DECLINED', message: 'The owner did not allow this action.' },
     verified: false,
-    verification: 'Android accepted the accessible tap; resulting UI state is unverified.',
   }, ctx.clock.now());
-  await resumed;
-  assert.equal(task.status, 'completed');
+  await running;
+  assert.equal((await ctx.store.getTask(task.id, 'owner')).status, 'cancelled');
+  assert.equal(ctx.model.seen.length, 1);
 });
 
 test('history from the client is sanitized and merged into valid alternating turns', async () => {

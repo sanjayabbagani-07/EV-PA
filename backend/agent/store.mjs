@@ -1,4 +1,5 @@
 import { looksSensitive } from './redact.mjs';
+import { normalizeMemoryMeta, isMemoryExpired } from './memory.mjs';
 
 // In-memory adapter for tests and explicitly temporary deployments; all state is lost on restart.
 const DEVICE_ONLINE_MS = 90_000;
@@ -8,11 +9,18 @@ export class InMemoryStore {
   #tasks = new Map();
   #approvals = new Map();
   #memories = new Map();
+  #memorySettings = new Map();
   #pairings = new Map();
   #devices = new Map();
   #deviceCommands = new Map();
   #deviceCommandWaiters = new Map();
   #conversations = new Map();
+  #schedules = new Map();
+  #scheduleRuns = new Map();
+  #notificationSettings = new Map();
+  #notifications = new Map();
+  #appNotes = new Map();
+  #routines = new Map();
   constructor({ now = () => Date.now(), maxMemoriesPerUser = 100 } = {}) {
     this.now = now;
     this.maxMemoriesPerUser = maxMemoriesPerUser;
@@ -27,9 +35,55 @@ export class InMemoryStore {
     const task = this.#tasks.get(id);
     return task && (ownerId === undefined || task.userId === ownerId) ? task : null;
   }
+  async getTaskByIdempotencyKey(ownerId, idempotencyKey) {
+    if (!idempotencyKey) return null;
+    for (const task of this.#tasks.values()) {
+      if (task.userId === ownerId && task.idempotencyKey === idempotencyKey) return task;
+    }
+    return null;
+  }
   async saveTask(task) { task.updatedAt = new Date(this.now()).toISOString(); this.#tasks.set(task.id, task); return task; }
   async listTasks(userId, limit = 30) {
     return [...this.#tasks.values()].filter((t) => t.userId === userId).sort((a, b) => b.createdAt.localeCompare(a.createdAt)).slice(0, limit);
+  }
+  async recoverInterruptedTasks(now = this.now()) {
+    const recovered = [];
+    for (const task of this.#tasks.values()) {
+      if (!['queued', 'running', 'planning', 'verifying'].includes(task.status)) continue;
+      const inFlight = task._internal?.inFlightOp;
+      const hasUnverifiedReceipt = Array.isArray(task.receipts) && task.receipts.some((r) => r.status === 'accepted' || r.status === 'unverified');
+      const uncertainSideEffect = Boolean(inFlight?.sideEffects || hasUnverifiedReceipt);
+      const finishedAt = new Date(now).toISOString();
+      task.status = uncertainSideEffect ? 'unverified' : 'failed';
+      task.canonicalStatus = task.status;
+      task.taskState = task.status;
+      task.finishedAt = finishedAt;
+      task.pendingApprovalId = null;
+      task.progress = { ...task.progress, phase: task.status };
+      task.error = uncertainSideEffect
+        ? { code: 'UNCERTAIN_SIDE_EFFECT_ON_RESTART', message: 'The backend restarted while a side-effecting action was in flight. Observe device/service state before retrying.' }
+        : { code: 'BACKEND_RESTARTED', message: 'The backend restarted during this task, so EV cannot confirm its outcome. Review before starting it again.' };
+      if (inFlight && Array.isArray(task.receipts)) {
+        task.receipts.push({
+          taskId: task.id,
+          stepId: inFlight.stepId || inFlight.operationId,
+          toolId: inFlight.tool,
+          operationId: inFlight.operationId,
+          status: uncertainSideEffect ? 'unverified' : 'failed',
+          summary: `${inFlight.tool} interrupted by backend restart`,
+          evidenceRef: null,
+          startedAt: inFlight.startedAt || finishedAt,
+          completedAt: finishedAt,
+          retryable: false,
+          errorCode: task.error.code,
+          nextAction: uncertainSideEffect ? 'observe_before_retry' : 'new_task_required',
+        });
+      }
+      task._internal = null;
+      task.updatedAt = finishedAt;
+      recovered.push(task);
+    }
+    return recovered;
   }
 
   async createConversation(ownerId, id, title = 'New conversation') {
@@ -99,16 +153,31 @@ export class InMemoryStore {
     }
   }
 
-  async addMemory(userId, text) {
+  async addMemory(userId, text, meta = {}) {
     if (looksSensitive(text)) return null;
+    const settings = await this.getMemorySettings(userId);
+    if (!settings.enabled && meta.force !== true) return null;
     const list = this.#memories.get(userId) ?? [];
     if (list.length >= this.maxMemoriesPerUser) return null;
-    const mem = { id: crypto.randomUUID(), text, createdAt: new Date(this.now()).toISOString() };
+    const nowMs = this.now();
+    const nowIso = new Date(nowMs).toISOString();
+    const normalized = normalizeMemoryMeta(meta, nowMs);
+    const mem = {
+      id: crypto.randomUUID(),
+      text,
+      ...normalized,
+      createdAt: nowIso,
+      updatedAt: nowIso,
+      lastUsedAt: null,
+    };
     list.push(mem);
     this.#memories.set(userId, list);
     return mem;
   }
-  async listMemories(userId) { return [...(this.#memories.get(userId) ?? [])]; }
+  async listMemories(userId, { includeExpired = false } = {}) {
+    const nowMs = this.now();
+    return [...(this.#memories.get(userId) ?? [])].filter((m) => includeExpired || !isMemoryExpired(m, nowMs));
+  }
   async hasMemory(userId, id) { return (this.#memories.get(userId) ?? []).some((m) => m.id === id); }
   async deleteMemory(userId, id) {
     const list = this.#memories.get(userId) ?? [];
@@ -116,13 +185,39 @@ export class InMemoryStore {
     this.#memories.set(userId, next);
     return next.length !== list.length;
   }
-  async updateMemory(userId, id, text) {
-    if (looksSensitive(text)) return false;
+  async updateMemory(userId, id, textOrPatch) {
+    const patch = typeof textOrPatch === 'string' ? { text: textOrPatch } : (textOrPatch || {});
+    if (patch.text !== undefined && looksSensitive(patch.text)) return false;
     const memory = (this.#memories.get(userId) ?? []).find((item) => item.id === id);
     if (!memory) return false;
-    memory.text = text;
-    memory.updatedAt = new Date(this.now()).toISOString();
+    if (patch.text !== undefined) memory.text = patch.text;
+    const stamp = new Date(this.now()).toISOString();
+    const meta = normalizeMemoryMeta({
+      ...memory,
+      ...patch,
+      source: patch.source || 'owner_correction',
+      userApproved: true,
+      correctedAt: stamp,
+    }, this.now());
+    Object.assign(memory, meta);
+    memory.updatedAt = stamp;
     return true;
+  }
+  async touchMemories(userId, ids = [], now = this.now()) {
+    const idSet = new Set(ids);
+    if (!idSet.size) return;
+    const stamp = new Date(now).toISOString();
+    for (const m of this.#memories.get(userId) ?? []) {
+      if (idSet.has(m.id)) m.lastUsedAt = stamp;
+    }
+  }
+  async getMemorySettings(userId) {
+    return this.#memorySettings.get(userId) || { enabled: true };
+  }
+  async setMemorySettings(userId, { enabled }) {
+    const next = { enabled: Boolean(enabled), updatedAt: new Date(this.now()).toISOString() };
+    this.#memorySettings.set(userId, next);
+    return next;
   }
 
   async createPairing(pairing) {
@@ -162,6 +257,9 @@ export class InMemoryStore {
     if (capabilities) {
       device.accessibilityEnabled = capabilities.accessibilityEnabled;
       device.appDiscoveryAvailable = capabilities.appDiscoveryAvailable;
+      if (capabilities.screenCaptureEnabled !== undefined) {
+        device.screenCaptureEnabled = capabilities.screenCaptureEnabled;
+      }
     }
     return device;
   }
@@ -196,6 +294,8 @@ export class InMemoryStore {
       command.dispatchedAt = new Date(now).toISOString();
       return {
         id: command.id,
+        ...(command.operationId ? { operationId: command.operationId } : {}),
+        ...(command.taskId ? { taskId: command.taskId } : {}),
         action: command.action,
         arguments: command.arguments,
         expiresAt: command.expiresAt,
@@ -282,6 +382,118 @@ export class InMemoryStore {
       }
     }
     return true;
+  }
+
+  async createSchedule(schedule) { this.#schedules.set(schedule.id, structuredClone(schedule)); return structuredClone(schedule); }
+  async getSchedule(id, ownerId) {
+    const s = this.#schedules.get(id);
+    return s && (ownerId === undefined || s.userId === ownerId) ? structuredClone(s) : null;
+  }
+  async saveSchedule(schedule) {
+    schedule.updatedAt = new Date(this.now()).toISOString();
+    this.#schedules.set(schedule.id, structuredClone(schedule));
+    return structuredClone(schedule);
+  }
+  async listSchedules(ownerId) {
+    return [...this.#schedules.values()]
+      .filter((s) => ownerId === undefined || s.userId === ownerId)
+      .sort((a, b) => String(b.createdAt).localeCompare(String(a.createdAt)))
+      .map((s) => structuredClone(s));
+  }
+  async createScheduleRun(run) {
+    if (run.idempotencyKey) {
+      for (const existing of this.#scheduleRuns.values()) {
+        if (existing.userId === run.userId && existing.idempotencyKey === run.idempotencyKey) return null;
+      }
+    }
+    this.#scheduleRuns.set(run.id, structuredClone(run));
+    return structuredClone(run);
+  }
+  async saveScheduleRun(run) {
+    this.#scheduleRuns.set(run.id, structuredClone(run));
+    return structuredClone(run);
+  }
+  async listScheduleRuns(ownerId, scheduleId, limit = 30) {
+    return [...this.#scheduleRuns.values()]
+      .filter((r) => r.userId === ownerId && (!scheduleId || r.scheduleId === scheduleId))
+      .sort((a, b) => String(b.startedAt).localeCompare(String(a.startedAt)))
+      .slice(0, limit)
+      .map((r) => structuredClone(r));
+  }
+
+  async getNotificationSettings(ownerId) {
+    return this.#notificationSettings.get(ownerId) || { enabled: false, allowContextRead: false };
+  }
+  async setNotificationSettings(ownerId, { enabled, allowContextRead }) {
+    const next = { enabled: Boolean(enabled), allowContextRead: Boolean(allowContextRead), updatedAt: new Date(this.now()).toISOString() };
+    this.#notificationSettings.set(ownerId, next);
+    return next;
+  }
+  async addNotification(ownerId, item) {
+    const list = this.#notifications.get(ownerId) ?? [];
+    list.unshift(structuredClone(item));
+    if (list.length > 50) list.length = 50;
+    this.#notifications.set(ownerId, list);
+    return item;
+  }
+  async listNotifications(ownerId, limit = 20) {
+    return (this.#notifications.get(ownerId) ?? []).slice(0, limit).map((n) => structuredClone(n));
+  }
+  async clearNotifications(ownerId) {
+    this.#notifications.delete(ownerId);
+    return true;
+  }
+
+  async listAppNotes(ownerId) {
+    const map = this.#appNotes.get(ownerId);
+    return map ? [...map.values()].map((item) => structuredClone(item)) : [];
+  }
+  async setAppNote(ownerId, app, noteText) {
+    const cleanApp = String(app || '').trim().slice(0, 120);
+    const cleanText = String(noteText || '').trim().slice(0, 200);
+    if (!cleanApp || !cleanText || looksSensitive(cleanText)) return null;
+    const map = this.#appNotes.get(ownerId) ?? new Map();
+    const key = cleanApp.toLowerCase();
+    const existing = map.get(key);
+    if (!existing && map.size >= 10) return null;
+    const notes = existing ? [...existing.notes] : [];
+    if (notes.length >= 5) return null;
+    notes.push(cleanText);
+    const entry = {
+      id: existing?.id || `app-note:${ownerId}:${key}`,
+      app: existing?.app || cleanApp,
+      notes,
+      updatedAt: new Date(this.now()).toISOString(),
+    };
+    map.set(key, entry);
+    this.#appNotes.set(ownerId, map);
+    return structuredClone(entry);
+  }
+  async deleteAppNotes(ownerId, app) {
+    const map = this.#appNotes.get(ownerId);
+    if (!map) return false;
+    return map.delete(String(app || '').trim().toLowerCase());
+  }
+
+  async createRoutine(routine) {
+    const item = structuredClone(routine);
+    this.#routines.set(item.id, item);
+    return structuredClone(item);
+  }
+  async getRoutine(id, ownerId) {
+    const item = this.#routines.get(id);
+    return item && (ownerId === undefined || item.userId === ownerId) ? structuredClone(item) : null;
+  }
+  async listRoutines(ownerId) {
+    return [...this.#routines.values()]
+      .filter((r) => ownerId === undefined || r.userId === ownerId)
+      .sort((a, b) => String(b.updatedAt || b.createdAt).localeCompare(String(a.updatedAt || a.createdAt)))
+      .map((r) => structuredClone(r));
+  }
+  async deleteRoutine(id, ownerId) {
+    const item = this.#routines.get(id);
+    if (!item || (ownerId !== undefined && item.userId !== ownerId)) return false;
+    return this.#routines.delete(id);
   }
 
   async sweep() {

@@ -164,4 +164,14 @@ test('agent task runs through the real server and fails honestly when Gemini is 
   assert.equal(r.status, 200);
   assert.equal(r.json.task.status, 'failed');
   assert.equal(r.json.task.error.code, 'MODEL_NOT_CONFIGURED');
+
+  // Verify SSE stream endpoint returns valid event-stream payload for existing task
+  const sseRes = await fetch(`${BASE}/api/agent/tasks/${r.json.task.id}/stream`, {
+    headers: { Authorization: `Bearer ${token}` },
+  });
+  assert.equal(sseRes.status, 200);
+  assert.match(sseRes.headers.get('content-type') || '', /text\/event-stream/);
+  const sseBody = await sseRes.text();
+  assert.match(sseBody, /event: task/);
+  assert.match(sseBody, /MODEL_NOT_CONFIGURED/);
 });

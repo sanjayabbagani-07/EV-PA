@@ -114,17 +114,41 @@ export const saveMemory = {
   permission: 'confirm',
   sideEffects: true,
   timeoutMs: 3000,
-  parameters: { type: 'object', required: ['text'], properties: { text: { type: 'string', minLength: 3, maxLength: 300, description: 'The fact to remember, written as a short statement.' } } },
+  parameters: {
+    type: 'object',
+    required: ['text'],
+    properties: {
+      text: { type: 'string', minLength: 3, maxLength: 300, description: 'The fact to remember, written as a short statement.' },
+      type: { type: 'string', enum: ['fact', 'preference', 'routine', 'summary', 'context'], description: 'Memory type.' },
+      category: { type: 'string', enum: ['confirmed_fact', 'user_preference', 'temporary_task'], description: 'Epistemic category (only confirmed facts, preferences, or temporary task context may be saved).' },
+      importance: { type: 'integer', minimum: 1, maximum: 10, description: 'Importance from 1 to 10.' },
+      ttlDays: { type: 'integer', minimum: 1, maximum: 3650, description: 'Optional expiry in days.' },
+    },
+  },
   summarize: ({ text }) => `Remember: "${text}"`,
   assess: ({ text }) => (looksSensitive(text) ? { decision: 'deny', category: 'sensitive_data', reason: 'EV will not store passwords, keys, card numbers or similar secrets.' } : { decision: 'allow' }),
-  async run({ text }, ctx) {
+  async run({ text, type, category, importance, ttlDays }, ctx) {
     if (ctx.store.durable !== true) {
       return { ok: false, error: { code: 'STORAGE_NOT_DURABLE', message: 'Persistent memory is unavailable until PostgreSQL storage is configured. Nothing was saved.' } };
     }
-    const mem = await ctx.store.addMemory(ctx.userId, text);
+    if (typeof ctx.store.getMemorySettings === 'function') {
+      const settings = await ctx.store.getMemorySettings(ctx.userId);
+      if (settings.enabled === false) {
+        return { ok: false, error: { code: 'MEMORY_DISABLED', message: 'Personal memory is currently disabled by the owner. Enable memory before saving.' } };
+      }
+    }
+    const mem = await ctx.store.addMemory(ctx.userId, text, {
+      type,
+      category,
+      importance,
+      ttlDays,
+      source: 'user',
+      provenance: ctx.taskId ? `task:${ctx.taskId}` : 'owner_approval',
+      userApproved: true,
+    });
     if (!mem) return { ok: false, error: { code: 'MEMORY_FULL', message: 'Memory is full. Delete something first.' } };
     const stored = await ctx.store.hasMemory(ctx.userId, mem.id);
-    return { ok: true, data: { id: mem.id }, verified: stored, verification: stored ? 'Read back from memory store.' : 'Write could not be read back.' };
+    return { ok: true, data: { id: mem.id, type: mem.type, category: mem.category, expiresAt: mem.expiresAt ?? null }, verified: stored, verification: stored ? 'Read back from memory store.' : 'Write could not be read back.' };
   },
 };
 

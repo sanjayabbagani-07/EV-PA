@@ -9,7 +9,7 @@ import { MetalFx } from 'metal-fx';
 import { ImageGeneration } from 'img-fx';
 import AssistantEffectsLab from './assistant-effects-lab.jsx';
 import './assistant-effects-frame.css';
-import '../../frontend/kalki-effects.css';
+import '../../frontend/ev-effects.css';
 
 class EffectsErrorBoundary extends React.Component {
   constructor(props) {
@@ -19,7 +19,7 @@ class EffectsErrorBoundary extends React.Component {
   static getDerivedStateFromError() { return { failed: true }; }
   componentDidCatch(error) { console.error('EV visual effects lab failed to render.', error); }
   render() {
-    if (this.state.failed) return <div className="kalki-effects-load-error" role="alert">A visual effect could not start. Refresh EV and try again.</div>;
+    if (this.state.failed) return <div className="ev-effects-load-error" role="alert">A visual effect could not start. Refresh EV and try again.</div>;
     return this.props.children;
   }
 }
@@ -39,12 +39,12 @@ function EffectsApp() {
           document.body?.scrollHeight || 0,
           root?.getBoundingClientRect().height || 0
         ));
-        window.parent?.postMessage({ type: 'kalki-effects-resize', height }, window.location.origin);
+        window.parent?.postMessage({ type: 'ev-effects-resize', height }, window.location.origin);
       });
     };
     const onMessage = event => {
       if (event.source !== window.parent || event.origin !== window.location.origin) return;
-      if (event.data?.type !== 'kalki-state') return;
+      if (event.data?.type !== 'ev-effects-state') return;
       setAssistantState(event.data.assistantState || 'idle');
       setVoiceState(event.data.voiceState || { active: false, listening: false, processing: false });
       requestAnimationFrame(reportHeight);
@@ -54,7 +54,7 @@ function EffectsApp() {
     window.addEventListener('message', onMessage);
     window.addEventListener('load', reportHeight);
     const frame = requestAnimationFrame(() => {
-      window.parent?.postMessage({ type: 'kalki-effects-ready' }, window.location.origin);
+      window.parent?.postMessage({ type: 'ev-effects-ready' }, window.location.origin);
       reportHeight();
     });
     return () => {
