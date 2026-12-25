@@ -46,9 +46,9 @@ jobs:
           "$BT/zipalign" -c -v 4 "$APK" | tail -n 3
           VERIFY="$("$BT/apksigner" verify --verbose --print-certs "$APK")"
           echo "$VERIFY"
-          echo "$VERIFY" | grep -q "Verified using v1 scheme (JAR signing): true"
           echo "$VERIFY" | grep -q "Verified using v2 scheme (APK Signature Scheme v2): true"
           echo "$VERIFY" | grep -q "Verified using v3 scheme (APK Signature Scheme v3): true"
+          "$BT/apksigner" verify --verbose --min-sdk-version 21 "$APK" | grep -q "Verified using v1 scheme (JAR signing): true"
           BADGING="$("$BT/aapt2" dump badging "$APK")"
           echo "$BADGING" | grep -E "^(package:|application-label:|uses-permission:)"
           echo "$BADGING" | grep -q "name='com.evassistant.mobile'"
