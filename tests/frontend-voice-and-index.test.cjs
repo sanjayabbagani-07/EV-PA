@@ -59,7 +59,7 @@ assert.match(html, /value="en-US"/, 'missing US English language option');
 assert.match(html, /data-state="standby"/, 'body should declare initial HUD state');
 assert.match(html, /class="ev-hud-nav"/, 'missing 6-tab bottom HUD nav');
 assert.match(html, /script\.js\?v=ev-unified-1/, 'script.js cache-buster must be bumped');
-assert.match(html, /professional-ui\.css\?v=android-control-3/, 'professional-ui.css cache-buster must be bumped');
+assert.match(html, /professional-ui\.css\?v=android-control-4/, 'professional-ui.css cache-buster must be bumped');
 assert.match(html, /ev-theme\.js\?v=3/, 'ev-theme.js cache-buster must be bumped');
 assert.doesNotMatch(html, /settings-toggle['"]?\)\?\.click\(/, 'HUD nav must explicitly open Settings rather than toggling it closed');
 

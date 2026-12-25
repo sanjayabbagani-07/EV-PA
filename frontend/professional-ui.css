@@ -389,8 +389,9 @@ body { min-height: 100vh; min-height: 100dvh; }
 .composer-wrap {
   padding-bottom: calc(60px + env(safe-area-inset-bottom)) !important;
 }
-.ev-onboarding { max-width: 720px; margin: 18px auto; padding: 18px; border: 1px solid rgba(255,61,74,.28); border-radius: 16px; background: linear-gradient(145deg,rgba(25,29,42,.96),rgba(12,15,24,.94)); text-align: left; }
+.ev-onboarding { position: fixed; z-index: 40; left: 50%; top: 50%; transform: translate(-50%, -50%); width: min(560px, calc(100vw - 28px)); max-height: calc(100dvh - 36px); overflow-y: auto; margin: 0; padding: 18px; border: 1px solid rgba(255,61,74,.38); border-radius: 16px; background: linear-gradient(145deg,rgba(20,24,36,.99),rgba(10,13,22,.98)); box-shadow: 0 22px 60px rgba(0,0,0,.72), 0 0 0 100vmax rgba(3,5,11,.72); text-align: left; }
 .ev-onboarding[hidden] { display: none; }
+.side-sheet { padding-bottom: calc(68px + env(safe-area-inset-bottom)) !important; }
 .ev-onboarding-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; }
 .ev-onboarding-head h3 { margin: 5px 0 0; color: #f0f1f5; font-size: 18px; }
 .ev-onboarding-head button { border: 0; background: transparent; color: #cbd1de; font-size: 22px; cursor: pointer; }
