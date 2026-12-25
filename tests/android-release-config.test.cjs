@@ -38,6 +38,7 @@ assert.deepEqual(
     [...manifest.matchAll(/<uses-permission android:name="([^"]+)"\s*\/>/g)].map((match) => match[1]).sort(),
     [
         'android.permission.FOREGROUND_SERVICE',
+        'android.permission.FOREGROUND_SERVICE_MEDIA_PROJECTION',
         'android.permission.FOREGROUND_SERVICE_MICROPHONE',
         'android.permission.INTERNET',
         'android.permission.POST_NOTIFICATIONS',

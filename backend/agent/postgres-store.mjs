@@ -3,6 +3,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import pg from 'pg';
 import { looksSensitive } from './redact.mjs';
+import { normalizeMemoryMeta, isMemoryExpired } from './memory.mjs';
 
 const { Pool } = pg;
 const DEVICE_ONLINE_MS = 90_000;
@@ -41,6 +42,8 @@ export class PostgresStore {
       const migrations = [
         '001_agent_records.sql',
         '002_conversations.sql',
+        '003_agent_extensions.sql',
+        '004_routine_kind.sql',
       ];
       for (const [index, filename] of migrations.entries()) {
         const version = index + 1;
@@ -55,33 +58,62 @@ export class PostgresStore {
       await client.query('ROLLBACK');
       throw error;
     } finally { client.release(); }
-    await this.#failInterruptedTasks();
+    await this.recoverInterruptedTasks();
     await this.sweep();
   }
 
   async close() { await this.#pool.end(); }
 
-  async #failInterruptedTasks() {
+  async recoverInterruptedTasks(now = Date.now()) {
     const { rows } = await this.#pool.query(
       "SELECT id, data FROM ev_agent_records WHERE kind = 'task' AND status = ANY($1::text[])",
-      [['queued', 'running']],
+      [['queued', 'running', 'planning', 'verifying']],
     );
+    const recovered = [];
     for (const { id, data } of rows) {
-      const finishedAt = new Date().toISOString();
-      data.status = 'failed';
+      const inFlight = data._internal?.inFlightOp;
+      const hasUnverifiedReceipt = Array.isArray(data.receipts) && data.receipts.some((r) => r.status === 'accepted' || r.status === 'unverified');
+      const uncertainSideEffect = Boolean(inFlight?.sideEffects || hasUnverifiedReceipt);
+      const finishedAt = new Date(now).toISOString();
+      data.status = uncertainSideEffect ? 'unverified' : 'failed';
+      data.canonicalStatus = data.status;
+      data.taskState = data.status;
       data.finishedAt = finishedAt;
       data.pendingApprovalId = null;
-      data.progress = { ...data.progress, phase: 'failed' };
-      data.error = {
-        code: 'BACKEND_RESTARTED',
-        message: 'The backend restarted during this task, so EV cannot confirm its outcome. Review before starting it again.',
-      };
+      data.progress = { ...data.progress, phase: data.status };
+      data.error = uncertainSideEffect
+        ? {
+          code: 'UNCERTAIN_SIDE_EFFECT_ON_RESTART',
+          message: 'The backend restarted while a side-effecting action was in flight. Observe current state before retrying.',
+        }
+        : {
+          code: 'BACKEND_RESTARTED',
+          message: 'The backend restarted during this task, so EV cannot confirm its outcome. Review before starting it again.',
+        };
+      if (inFlight && Array.isArray(data.receipts)) {
+        data.receipts.push({
+          taskId: data.id,
+          stepId: inFlight.stepId || inFlight.operationId,
+          toolId: inFlight.tool,
+          operationId: inFlight.operationId,
+          status: uncertainSideEffect ? 'unverified' : 'failed',
+          summary: `${inFlight.tool} interrupted by backend restart`,
+          evidenceRef: null,
+          startedAt: inFlight.startedAt || finishedAt,
+          completedAt: finishedAt,
+          retryable: false,
+          errorCode: data.error.code,
+          nextAction: uncertainSideEffect ? 'observe_before_retry' : 'new_task_required',
+        });
+      }
       data._internal = null;
       await this.#pool.query(
-        "UPDATE ev_agent_records SET status = 'failed', updated_at = $2, data = $3::jsonb WHERE kind = 'task' AND id = $1 AND status = ANY($4::text[])",
-        [id, new Date(finishedAt), JSON.stringify(data), ['queued', 'running']],
+        "UPDATE ev_agent_records SET status = $2, updated_at = $3, data = $4::jsonb WHERE kind = 'task' AND id = $1 AND status = ANY($5::text[])",
+        [id, data.status, new Date(finishedAt), JSON.stringify(data), ['queued', 'running', 'planning', 'verifying']],
       );
+      recovered.push(data);
     }
+    return recovered;
   }
 
   async #record(kind, id, ownerId) {
@@ -123,6 +155,14 @@ export class PostgresStore {
   }
 
   async getTask(id, ownerId) { return this.#record('task', id, ownerId); }
+  async getTaskByIdempotencyKey(ownerId, idempotencyKey) {
+    if (!idempotencyKey) return null;
+    const { rows } = await this.#pool.query(
+      "SELECT data FROM ev_agent_records WHERE kind = 'task' AND owner_id = $1 AND data->>'idempotencyKey' = $2 LIMIT 1",
+      [ownerId, idempotencyKey],
+    );
+    return rows[0]?.data ?? null;
+  }
   async saveTask(task) {
     task.updatedAt = new Date().toISOString();
     return this.#write('task', task.id, task.userId, task, { status: task.status, createdAt: task.createdAt, updatedAt: task.updatedAt });
@@ -194,8 +234,10 @@ export class PostgresStore {
     }
   }
 
-  async addMemory(userId, text) {
+  async addMemory(userId, text, meta = {}) {
     if (looksSensitive(text)) return null;
+    const settings = await this.getMemorySettings(userId);
+    if (!settings.enabled && meta.force !== true) return null;
     const client = await this.#pool.connect();
     try {
       await client.query('BEGIN');
@@ -208,11 +250,14 @@ export class PostgresStore {
         await client.query('ROLLBACK');
         return null;
       }
-      const memory = { id: crypto.randomUUID(), text, createdAt: new Date().toISOString() };
+      const nowMs = Date.now();
+      const nowIso = new Date(nowMs).toISOString();
+      const normalized = normalizeMemoryMeta(meta, nowMs);
+      const memory = { id: crypto.randomUUID(), text, ...normalized, createdAt: nowIso, updatedAt: nowIso, lastUsedAt: null };
       await client.query(
-        `INSERT INTO ev_agent_records (kind, id, owner_id, status, created_at, updated_at, data)
-         VALUES ('memory', $1, $2, 'active', $3, $3, $4::jsonb)`,
-        [memory.id, userId, new Date(memory.createdAt), JSON.stringify(memory)],
+        `INSERT INTO ev_agent_records (kind, id, owner_id, status, created_at, updated_at, expires_at, data)
+         VALUES ('memory', $1, $2, 'active', $3, $3, $4, $5::jsonb)`,
+        [memory.id, userId, new Date(memory.createdAt), dateParam(memory.expiresAt), JSON.stringify(memory)],
       );
       await client.query('COMMIT');
       return memory;
@@ -221,12 +266,13 @@ export class PostgresStore {
       throw error;
     } finally { client.release(); }
   }
-  async listMemories(userId) {
+  async listMemories(userId, { includeExpired = false } = {}) {
     const { rows } = await this.#pool.query(
       "SELECT data FROM ev_agent_records WHERE kind = 'memory' AND owner_id = $1 ORDER BY created_at",
       [userId],
     );
-    return rows.map((row) => row.data);
+    const nowMs = Date.now();
+    return rows.map((row) => row.data).filter((m) => includeExpired || !isMemoryExpired(m, nowMs));
   }
   async hasMemory(userId, id) {
     const { rowCount } = await this.#pool.query(
@@ -235,13 +281,46 @@ export class PostgresStore {
     );
     return rowCount > 0;
   }
-  async updateMemory(userId, id, text) {
-    if (looksSensitive(text)) return false;
+  async updateMemory(userId, id, textOrPatch) {
+    const patch = typeof textOrPatch === 'string' ? { text: textOrPatch } : (textOrPatch || {});
+    if (patch.text !== undefined && looksSensitive(patch.text)) return false;
+    const existing = await this.#record('memory', id, userId);
+    if (!existing) return false;
+    const nowIso = new Date().toISOString();
+    const updated = {
+      ...existing,
+      ...(patch.text !== undefined ? { text: patch.text } : {}),
+      ...normalizeMemoryMeta({
+        ...existing,
+        ...patch,
+        source: patch.source || 'owner_correction',
+        userApproved: true,
+        correctedAt: nowIso,
+      }, Date.now()),
+      updatedAt: nowIso,
+    };
     const { rows } = await this.#pool.query(
-      "UPDATE ev_agent_records SET updated_at = now(), data = jsonb_set(data, '{text}', to_jsonb($3::text)) WHERE kind = 'memory' AND owner_id = $1 AND id = $2 RETURNING id",
-      [userId, id, text],
+      "UPDATE ev_agent_records SET updated_at = now(), expires_at = $3, data = $4::jsonb WHERE kind = 'memory' AND owner_id = $1 AND id = $2 RETURNING id",
+      [userId, id, dateParam(updated.expiresAt), JSON.stringify(updated)],
     );
     return rows.length > 0;
+  }
+  async touchMemories(userId, ids = [], now = Date.now()) {
+    if (!ids.length) return;
+    const stamp = new Date(now).toISOString();
+    await this.#pool.query(
+      "UPDATE ev_agent_records SET data = jsonb_set(data, '{lastUsedAt}', to_jsonb($3::text)) WHERE kind = 'memory' AND owner_id = $1 AND id = ANY($2::text[])",
+      [userId, ids, stamp],
+    );
+  }
+  async getMemorySettings(userId) {
+    const rec = await this.#record('audit', `memory-settings:${userId}`, userId);
+    return rec ? { enabled: rec.enabled !== false, updatedAt: rec.updatedAt || null } : { enabled: true };
+  }
+  async setMemorySettings(userId, { enabled }) {
+    const next = { id: `memory-settings:${userId}`, enabled: Boolean(enabled), updatedAt: new Date().toISOString() };
+    await this.#write('audit', next.id, userId, next, { status: next.enabled ? 'enabled' : 'disabled', createdAt: next.updatedAt, updatedAt: next.updatedAt });
+    return next;
   }
   async deleteMemory(userId, id) {
     const { rowCount } = await this.#pool.query(
@@ -511,7 +590,7 @@ export class PostgresStore {
         );
         await client.query('COMMIT');
         expiredCommands.forEach((expired) => this.#notifyDeviceCommand(expired));
-        return { id: command.id, action: command.action, arguments: command.arguments, expiresAt: command.expiresAt };
+        return { id: command.id, ...(command.operationId ? { operationId: command.operationId } : {}), ...(command.taskId ? { taskId: command.taskId } : {}), action: command.action, arguments: command.arguments, expiresAt: command.expiresAt };
       }
     } catch (error) {
       await client.query('ROLLBACK');
@@ -694,6 +773,131 @@ export class PostgresStore {
       await client.query('ROLLBACK');
       throw error;
     } finally { client.release(); }
+  }
+
+  async createSchedule(schedule) {
+    return this.#write('schedule', schedule.id, schedule.userId, schedule, {
+      status: schedule.status, createdAt: schedule.createdAt, updatedAt: schedule.updatedAt,
+    });
+  }
+  async getSchedule(id, ownerId) { return this.#record('schedule', id, ownerId); }
+  async saveSchedule(schedule) {
+    schedule.updatedAt = new Date().toISOString();
+    return this.#write('schedule', schedule.id, schedule.userId, schedule, {
+      status: schedule.status, createdAt: schedule.createdAt, updatedAt: schedule.updatedAt,
+    });
+  }
+  async listSchedules(ownerId) {
+    const { rows } = ownerId
+      ? await this.#pool.query("SELECT data FROM ev_agent_records WHERE kind = 'schedule' AND owner_id = $1 ORDER BY created_at DESC", [ownerId])
+      : await this.#pool.query("SELECT data FROM ev_agent_records WHERE kind = 'schedule' ORDER BY created_at DESC");
+    return rows.map((r) => r.data);
+  }
+  async createScheduleRun(run) {
+    try {
+      await this.#pool.query(
+        `INSERT INTO ev_agent_records (kind, id, owner_id, status, created_at, updated_at, data)
+         VALUES ('schedule_run', $1, $2, $3, $4, $4, $5::jsonb)`,
+        [run.id, run.userId, run.status, dateParam(run.startedAt), JSON.stringify(run)],
+      );
+      return run;
+    } catch (e) {
+      if (e?.code === '23505') return null; // unique idempotencyKey conflict
+      throw e;
+    }
+  }
+  async saveScheduleRun(run) {
+    return this.#write('schedule_run', run.id, run.userId, run, {
+      status: run.status, createdAt: run.startedAt, updatedAt: run.finishedAt || run.startedAt,
+    });
+  }
+  async listScheduleRuns(ownerId, scheduleId, limit = 30) {
+    const { rows } = await this.#pool.query(
+      "SELECT data FROM ev_agent_records WHERE kind = 'schedule_run' AND owner_id = $1 AND ($2::text IS NULL OR data->>'scheduleId' = $2) ORDER BY created_at DESC LIMIT $3",
+      [ownerId, scheduleId ?? null, limit],
+    );
+    return rows.map((r) => r.data);
+  }
+
+  async getNotificationSettings(ownerId) {
+    const rec = await this.#record('audit', `notification-settings:${ownerId}`, ownerId);
+    return rec ? { enabled: rec.enabled === true, allowContextRead: rec.allowContextRead === true, updatedAt: rec.updatedAt || null } : { enabled: false, allowContextRead: false };
+  }
+  async setNotificationSettings(ownerId, { enabled, allowContextRead }) {
+    const next = { id: `notification-settings:${ownerId}`, enabled: Boolean(enabled), allowContextRead: Boolean(allowContextRead), updatedAt: new Date().toISOString() };
+    await this.#write('audit', next.id, ownerId, next, { status: next.enabled ? 'enabled' : 'disabled', createdAt: next.updatedAt, updatedAt: next.updatedAt });
+    return { enabled: next.enabled, allowContextRead: next.allowContextRead, updatedAt: next.updatedAt };
+  }
+  async addNotification(ownerId, item) {
+    await this.#write('notification', item.id, ownerId, item, { status: 'active', createdAt: item.receivedAt, updatedAt: item.receivedAt });
+    return item;
+  }
+  async listNotifications(ownerId, limit = 20) {
+    const { rows } = await this.#pool.query(
+      "SELECT data FROM ev_agent_records WHERE kind = 'notification' AND owner_id = $1 ORDER BY created_at DESC LIMIT $2",
+      [ownerId, limit],
+    );
+    return rows.map((r) => r.data);
+  }
+  async clearNotifications(ownerId) {
+    await this.#pool.query("DELETE FROM ev_agent_records WHERE kind = 'notification' AND owner_id = $1", [ownerId]);
+    return true;
+  }
+
+  async listAppNotes(ownerId) {
+    const { rows } = await this.#pool.query(
+      "SELECT data FROM ev_agent_records WHERE kind = 'audit' AND owner_id = $1 AND data->>'recordType' = 'app_note' ORDER BY updated_at DESC",
+      [ownerId],
+    );
+    return rows.map((r) => r.data);
+  }
+  async setAppNote(ownerId, app, noteText) {
+    const cleanApp = String(app || '').trim().slice(0, 120);
+    const cleanText = String(noteText || '').trim().slice(0, 200);
+    if (!cleanApp || !cleanText || looksSensitive(cleanText)) return null;
+    const key = cleanApp.toLowerCase();
+    const id = `app-note:${ownerId}:${key}`;
+    const existing = await this.#record('audit', id, ownerId);
+    if (!existing) {
+      const current = await this.listAppNotes(ownerId);
+      if (current.length >= 10) return null;
+    }
+    const notes = existing?.notes ? [...existing.notes] : [];
+    if (notes.length >= 5) return null;
+    notes.push(cleanText);
+    const nowIso = new Date().toISOString();
+    const entry = { id, recordType: 'app_note', app: existing?.app || cleanApp, notes, updatedAt: nowIso };
+    await this.#write('audit', id, ownerId, entry, { status: 'active', createdAt: nowIso, updatedAt: nowIso });
+    return entry;
+  }
+  async deleteAppNotes(ownerId, app) {
+    const id = `app-note:${ownerId}:${String(app || '').trim().toLowerCase()}`;
+    const { rowCount } = await this.#pool.query("DELETE FROM ev_agent_records WHERE kind = 'audit' AND id = $1 AND owner_id = $2", [id, ownerId]);
+    return rowCount > 0;
+  }
+
+  async createRoutine(routine) {
+    const data = { ...routine, recordType: 'routine' };
+    await this.#write('routine', data.id, data.userId, data, { status: 'active', createdAt: data.createdAt, updatedAt: data.updatedAt || data.createdAt });
+    return data;
+  }
+  async getRoutine(id, ownerId) {
+    const rec = await this.#record('routine', id, ownerId);
+    return rec || null;
+  }
+  async listRoutines(ownerId) {
+    const { rows } = await this.#pool.query(
+      "SELECT data FROM ev_agent_records WHERE kind = 'routine' AND owner_id = $1 ORDER BY updated_at DESC",
+      [ownerId],
+    );
+    return rows.map((r) => r.data);
+  }
+  async deleteRoutine(id, ownerId) {
+    const { rowCount } = await this.#pool.query(
+      "DELETE FROM ev_agent_records WHERE kind = 'routine' AND id = $1 AND owner_id = $2",
+      [id, ownerId],
+    );
+    return rowCount > 0;
   }
 
   async sweep() {

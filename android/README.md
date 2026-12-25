@@ -27,13 +27,13 @@ A home-screen/locked-screen demonstration is **not claimed until physical OnePlu
 No bundled Porcupine/Vosk/wake-word model was added: shipping one would require selecting and complying with its license/model terms, increasing APK size, and validating Telugu-accent accuracy. The platform on-device recognizer is therefore used where available rather than pretending a legal offline keyword model exists.
 
 ## Build and test
-The project pins Android Gradle Plugin 8.7.3, which requires Gradle 8.9 and JDK 17; Android SDK 35 must also be installed. This repository does not include a Gradle wrapper, so use a compatible installed Gradle version. The GitHub Actions workflow at `.github/workflows/android.yml` installs these tools, runs Android lint, and builds the debug APK without signing credentials or API keys.
+The project pins Android Gradle Plugin 8.7.3, which requires Gradle 8.9 and JDK 17; Android SDK 35 must also be installed. The Android project includes a Gradle 8.11.1 wrapper. Use the wrapper so local and CI builds use the same Gradle version. The GitHub Actions workflow at `.github/workflows/android.yml` installs these tools, runs Android lint, and builds the debug APK without signing credentials or API keys.
 
 ```bash
-gradle --no-daemon -p android :app:assembleDebug
+./gradlew --no-daemon :app:assembleDebug
 # optional URL overrides; the frontend URL must be an HTTPS directory URL
-gradle --no-daemon -p android :app:assembleDebug -PEV_START_URL=https://your-verified-ev-frontend.example/
-gradle --no-daemon -p android :app:assembleDebug -PEV_BACKEND_URL=https://your-ev-backend.example
+./gradlew --no-daemon :app:assembleDebug -PEV_START_URL=https://your-verified-ev-frontend.example/
+./gradlew --no-daemon :app:assembleDebug -PEV_BACKEND_URL=https://your-ev-backend.example
 ```
 
 `EV_START_URL` and `EV_BACKEND_URL` can also be supplied as environment variables. Both build-time values are validated as HTTPS; the backend must be a URL origin. The build embeds the verified EV frontend URL by default and rejects the known legacy deployment hosts.
@@ -52,11 +52,14 @@ For local builds, store properties in the user-level `~/.gradle/gradle.propertie
 After securely configuring signing, create a release artifact with:
 
 ```bash
-gradle --no-daemon -p android :app:assembleRelease
+./gradlew --no-daemon :app:assembleRelease
 # Or create an Android App Bundle:
-gradle --no-daemon -p android :app:bundleRelease
+./gradlew --no-daemon :app:bundleRelease
 ```
 
 The optional AccessibilityService is declared in the manifest, remains disabled until the user enables it in Android Settings, and uses explicit action safeguards. Physical-device testing remains required before making runtime claims.
 
 The launcher, adaptive icon, splash screen, and notification large icon use the exact tracked `frontend/ev-icon.png` master artwork. Android's notification small-icon slot is monochrome, so its alpha mask is derived from the same red spider silhouette. The AccessibilityService retrieves window content only for explicit user-requested actions and subscribes to no events. Wake listening is opt-in and foreground-visible. These controls reduce unnecessary collection but cannot guarantee a Play Protect verdict: the release has not been installed or scanned by Play Protect, and sideload reputation or Google's developer verification may still affect installation.
+
+
+See [Android screen intelligence](../ANDROID_SCREEN_INTELLIGENCE.md) for explicit-request multi-window observation and stronger element re-identification.

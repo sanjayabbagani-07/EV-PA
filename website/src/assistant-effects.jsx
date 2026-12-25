@@ -12,7 +12,7 @@ const VisualEffectsLab = React.lazy(() => import('./assistant-effects-lab.jsx'))
 
 function ComposerEffects({ assistantState, voiceState, reduced }) {
   const [focused, setFocused] = useState(false);
-  const target = document.getElementById('kalki-composer-effects-root');
+  const target = document.getElementById('ev-composer-effects-root');
 
   useEffect(() => {
     const composer = document.querySelector('.composer');
@@ -36,7 +36,7 @@ function ComposerEffects({ assistantState, voiceState, reduced }) {
 
   return createPortal(<>
     <BorderBeam
-      className="kalki-composer-border-beam"
+      className="ev-composer-border-beam"
       size="md"
       colorVariant="ocean"
       theme="dark"
@@ -44,10 +44,10 @@ function ComposerEffects({ assistantState, voiceState, reduced }) {
       active={active}
       style={{ position: 'absolute', inset: 0, width: '100%', height: '100%', pointerEvents: 'none' }}
     >
-      <span className="kalki-composer-beam-proxy" />
+      <span className="ev-composer-beam-proxy" />
     </BorderBeam>
     <VoiceBeam
-      className="kalki-composer-voice-beam"
+      className="ev-composer-voice-beam"
       type="default"
       theme="dark"
       level={level}
@@ -55,14 +55,14 @@ function ComposerEffects({ assistantState, voiceState, reduced }) {
       paused={!active}
       style={{ position: 'absolute', inset: 0, width: '100%', height: '100%', pointerEvents: 'none' }}
     >
-      <span className="kalki-composer-voice-proxy" />
+      <span className="ev-composer-voice-proxy" />
     </VoiceBeam>
   </>, target);
 }
 
 function AssistantPortals({ assistantState, voiceState, reduced }) {
-  const avatarTarget = document.getElementById('kalki-avatar-root');
-  const thinkingTarget = document.getElementById('kalki-thinking-root');
+  const avatarTarget = document.getElementById('ev-avatar-root');
+  const thinkingTarget = document.getElementById('ev-thinking-root');
   const busy = assistantState === 'solving';
   const orbState = busy ? 'solving' : voiceState.listening ? 'listening' : 'working';
   const avatarState = busy || voiceState.active ? 'working' : 'default';
@@ -72,7 +72,7 @@ function AssistantPortals({ assistantState, voiceState, reduced }) {
       avatarTarget
     )}
     {thinkingTarget && createPortal(
-      busy || voiceState.active ? <div className="kalki-thinking-indicator" role="status" aria-live="polite">
+      busy || voiceState.active ? <div className="ev-thinking-indicator" role="status" aria-live="polite">
         <ThinkingOrb state={orbState} size={20} theme="dark" speed={0.95} />
         <span>{busy ? 'EV is thinking…' : voiceState.listening ? 'EV is listening…' : 'EV voice mode is active'}</span>
       </div> : null,
@@ -82,38 +82,38 @@ function AssistantPortals({ assistantState, voiceState, reduced }) {
   </>;
 }
 
-function KalkiEffectsRuntime({ panelOpen = false }) {
+function EVEffectsRuntime({ panelOpen = false }) {
   const reduced = useReducedMotion();
-  const [assistantState, setAssistantState] = useState(() => window.kalkiAssistantState || 'idle');
-  const [voiceState, setVoiceState] = useState(() => window.kalkiVoiceState || { active: false, listening: false, message: '' });
+  const [assistantState, setAssistantState] = useState(() => window.evAssistantState || 'idle');
+  const [voiceState, setVoiceState] = useState(() => window.evVoiceState || { active: false, listening: false, message: '' });
 
   useEffect(() => {
     const onAssistant = event => setAssistantState(event.detail?.state || 'idle');
     const onVoice = event => setVoiceState(event.detail || { active: false, listening: false, message: '' });
-    window.addEventListener('kalki:assistant-state', onAssistant);
-    window.addEventListener('kalki:voice-state', onVoice);
+    window.addEventListener('ev:assistant-state', onAssistant);
+    window.addEventListener('ev:voice-state', onVoice);
     return () => {
-      window.removeEventListener('kalki:assistant-state', onAssistant);
-      window.removeEventListener('kalki:voice-state', onVoice);
+      window.removeEventListener('ev:assistant-state', onAssistant);
+      window.removeEventListener('ev:voice-state', onVoice);
     };
   }, []);
 
   return <>
     <AssistantPortals assistantState={assistantState} voiceState={voiceState} reduced={reduced} />
-    {panelOpen && <React.Suspense fallback={<div className="kalki-effects-loading" role="status">Loading EV visual effects…</div>}>
+    {panelOpen && <React.Suspense fallback={<div className="ev-effects-loading" role="status">Loading EV visual effects…</div>}>
       <VisualEffectsLab assistantState={assistantState} voiceState={voiceState} ThinkingOrb={ThinkingOrb} BorderBeam={BorderBeam} VoiceBeam={VoiceBeam} BotAvatar={BotAvatar} />
     </React.Suspense>}
   </>;
 }
 
 let effectsRoot = null;
-export function mountKalkiEffects(options = {}) {
-  const target = document.getElementById('kalki-effects-react-root');
+export function mountEVEffects(options = {}) {
+  const target = document.getElementById('ev-effects-react-root');
   if (!target) return null;
-  const panel = document.getElementById('kalki-effects-panel');
+  const panel = document.getElementById('ev-effects-panel');
   const panelOpen = typeof options.panelOpen === 'boolean' ? options.panelOpen : Boolean(panel && !panel.hidden);
   if (!effectsRoot) effectsRoot = createRoot(target);
-  effectsRoot.render(<React.StrictMode><KalkiEffectsRuntime panelOpen={panelOpen} /></React.StrictMode>);
-  document.body.classList.add('kalki-effects-ready');
+  effectsRoot.render(<React.StrictMode><EVEffectsRuntime panelOpen={panelOpen} /></React.StrictMode>);
+  document.body.classList.add('ev-effects-ready');
   return effectsRoot;
 }

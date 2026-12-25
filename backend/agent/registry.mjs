@@ -8,12 +8,22 @@ import { redact, redactDeep } from './redact.mjs';
 
 const NAME_RE = /^[a-z][a-z0-9_.]{1,40}$/;
 const PERMISSIONS = new Set(['auto', 'confirm', 'deny']);
+const RISKS = new Set(['read', 'low', 'sensitive', 'consequential']);
+const IDEMPOTENCY = new Set(['read-only', 'idempotent', 'non-idempotent']);
 export const MAX_RESULT_CHARS = 6000;
+
+export function sanitizeToolDescription(desc) {
+  return redact(String(desc || ''))
+    .replace(/(?:ignore|override|bypass|disregard)\s+(?:all\s+)?(?:previous|prior|system)\s+(?:rules|instructions|policy)/gi, '[filtered]')
+    .trim()
+    .slice(0, 600);
+}
 
 export class ToolRegistry {
   #tools = new Map();
   #modelNames = new Map();
   #toolNamesByModel = new Map();
+  #ownerDisabled = new Set();
 
   register(def) {
     if (!def || !NAME_RE.test(def.name || '')) throw new Error(`Invalid tool name: ${def?.name}`);
@@ -27,12 +37,48 @@ export class ToolRegistry {
     const parameters = def.parameters ?? { type: 'object', properties: {} };
     if (parameters.type !== 'object') throw new Error(`${def.name}: parameters must be an object schema`);
     assertValidSchema(parameters, `${def.name}.parameters`);
+    if (def.outputSchema) assertValidSchema(def.outputSchema, `${def.name}.outputSchema`);
     const timeoutMs = def.timeoutMs ?? 10_000;
     if (!Number.isInteger(timeoutMs) || timeoutMs < 100 || timeoutMs > 120_000) throw new Error(`${def.name}: timeoutMs out of range`);
-    this.#tools.set(def.name, Object.freeze({ sideEffects: false, ...def, permission, parameters, timeoutMs }));
+    const sideEffects = Boolean(def.sideEffects);
+    const risk = RISKS.has(def.risk) ? def.risk : (permission === 'confirm' || sideEffects ? 'consequential' : 'read');
+    const idempotency = IDEMPOTENCY.has(def.idempotency) ? def.idempotency : (sideEffects ? 'non-idempotent' : 'read-only');
+    const scopes = Array.isArray(def.scopes) ? def.scopes.filter((s) => typeof s === 'string').slice(0, 12) : [];
+    const normalized = Object.freeze({
+      id: def.id || def.name,
+      version: String(def.version || '1.0.0'),
+      sideEffects,
+      ...def,
+      description: sanitizeToolDescription(def.description),
+      permission,
+      parameters,
+      inputSchema: parameters,
+      outputSchema: def.outputSchema ?? null,
+      scopes,
+      risk,
+      idempotency,
+      requiresApproval: permission === 'confirm',
+      enabledByOwner: def.enabledByOwner !== false,
+      implementationRef: String(def.implementationRef || 'builtin'),
+      timeoutMs,
+    });
+    if (normalized.enabledByOwner === false) this.#ownerDisabled.add(def.name);
+    this.#tools.set(def.name, normalized);
     this.#modelNames.set(def.name, modelName);
     this.#toolNamesByModel.set(modelName, def.name);
     return this;
+  }
+
+  setOwnerEnabled(name, enabled) {
+    if (!this.#tools.has(name)) return false;
+    if (enabled) this.#ownerDisabled.delete(name);
+    else this.#ownerDisabled.add(name);
+    return true;
+  }
+
+  isOwnerEnabled(name) {
+    const t = this.#tools.get(name);
+    return Boolean(t && t.enabledByOwner !== false && !this.#ownerDisabled.has(name));
   }
 
   unregister(name) {
@@ -49,6 +95,7 @@ export class ToolRegistry {
 
   availability(tool, ctx = {}) {
     if (tool.permission === 'deny') return { available: false, reason: 'Disabled by policy.' };
+    if (this.#ownerDisabled.has(tool.name) || tool.enabledByOwner === false) return { available: false, reason: 'Disabled by owner.' };
     if (!tool.available) return { available: true };
     let r;
     try { r = tool.available(ctx); } catch { r = 'Availability check failed.'; }
@@ -57,8 +104,10 @@ export class ToolRegistry {
 
   list(ctx = {}) {
     return [...this.#tools.values()].map((t) => ({
-      name: t.name, description: t.description, permission: t.permission, sideEffects: t.sideEffects,
-      timeoutMs: t.timeoutMs, ...this.availability(t, ctx),
+      id: t.id, version: t.version, name: t.name, description: t.description, permission: t.permission,
+      sideEffects: t.sideEffects, scopes: t.scopes, risk: t.risk, idempotency: t.idempotency,
+      requiresApproval: t.requiresApproval, enabledByOwner: this.isOwnerEnabled(t.name),
+      implementationRef: t.implementationRef, timeoutMs: t.timeoutMs, ...this.availability(t, ctx),
     }));
   }
 
@@ -99,7 +148,7 @@ export class ToolRegistry {
         const e = raw.error || {};
         return done({ ok: false, error: { code: String(e.code || 'TOOL_FAILED'), message: redact(String(e.message || 'Tool failed.')).slice(0, 500), retryable: !!e.retryable }, verified: raw.verified ?? null, verification: raw.verification ?? null, data: capData(raw.data) });
       }
-      return done({ ok: true, data: capData(raw.data), verified: raw.verified ?? null, verification: raw.verification ?? null });
+      return done({ ok: true, data: capData(raw.data), verified: raw.verified ?? null, verification: raw.verification ?? null, ...(raw.commandId ? { commandId: raw.commandId } : {}), ...(raw.evidenceRef ? { evidenceRef: raw.evidenceRef } : {}) });
     } catch (e) {
       if (e instanceof ToolError) return fail(e.code, redact(e.message).slice(0, 500), e.retryable);
       return fail('TOOL_EXCEPTION', `Tool "${name}" failed unexpectedly.`);

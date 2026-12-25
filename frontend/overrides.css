@@ -29,7 +29,7 @@ body{padding-bottom:env(safe-area-inset-bottom);}
 
 /* Surface isolation: menu workspaces never render over Assistant chat. */
 .assistant-main > .creator-agent-panel[hidden],
-.assistant-main > .kalki-voice-mode[hidden],
+.assistant-main > .ev-voice-mode[hidden],
 .assistant-main > .everyday-tools[hidden] { display:none!important; }
 body:not(.utility-mode-active) .creator-agent-panel,
 body:not(.utility-mode-active) .everyday-tools { display:none!important; }

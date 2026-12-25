@@ -2,6 +2,7 @@ package com.evassistant.mobile;
 
 import android.content.Context;
 import android.os.Build;
+import android.os.SystemClock;
 
 import org.json.JSONObject;
 
@@ -11,6 +12,7 @@ import java.net.HttpURLConnection;
 import java.net.URL;
 import java.nio.charset.StandardCharsets;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
@@ -19,14 +21,23 @@ final class DeviceControlClient {
         void emit(String event, String payload);
     }
 
+    private static final AtomicLong lastGlobalPollElapsed = new AtomicLong(0L);
+
     private final String backendUrl;
     private final Context context;
     private final EventSink sink;
     private final DeviceCredentialStore credentials;
-    private final ExecutorService requests = Executors.newSingleThreadExecutor();
+    private final ExecutorService controlExecutor = Executors.newSingleThreadExecutor();
+    private final ExecutorService commandExecutor = Executors.newSingleThreadExecutor();
     private final AtomicBoolean pairingInFlight = new AtomicBoolean();
     private final AtomicBoolean statusInFlight = new AtomicBoolean();
     private final AtomicBoolean commandInFlight = new AtomicBoolean();
+    private final java.util.Map<String, JSONObject> completedCommands = java.util.Collections.synchronizedMap(
+            new java.util.LinkedHashMap<String, JSONObject>(32, 0.75f, true) {
+                @Override protected boolean removeEldestEntry(java.util.Map.Entry<String, JSONObject> eldest) {
+                    return size() > 32;
+                }
+            });
 
     DeviceControlClient(Context context, EventSink sink) {
         this.sink = sink;
@@ -56,9 +67,15 @@ final class DeviceControlClient {
             emit("ev-android-pairing", result(false, "An Android pairing request is already in progress."));
             return;
         }
-        requests.execute(() -> {
+        controlExecutor.execute(() -> {
             try {
-                if (credentials.read() != null) {
+                String existingToken = null;
+                try {
+                    existingToken = credentials.read();
+                } catch (DeviceCredentialStore.CredentialCorruptedException ignored) {
+                    existingToken = null;
+                }
+                if (existingToken != null) {
                     emit("ev-android-pairing", result(false, "Disconnect this Android device before pairing it again."));
                     return;
                 }
@@ -91,7 +108,7 @@ final class DeviceControlClient {
 
     void refreshStatus() {
         if (!statusInFlight.compareAndSet(false, true)) return;
-        requests.execute(() -> {
+        controlExecutor.execute(() -> {
             try {
                 String token = credentials.read();
                 if (token == null) {
@@ -101,6 +118,7 @@ final class DeviceControlClient {
                 JSONObject capabilities = new JSONObject();
                 capabilities.put("appDiscoveryAvailable", AndroidCommandExecutor.appDiscoveryAvailable(context));
                 capabilities.put("accessibilityEnabled", EVAccessibilityService.isEnabled(context));
+                capabilities.put("screenCaptureEnabled", ScreenCaptureService.isActive());
                 JSONObject response = request("POST", "/api/agent/device/status", capabilities, token);
                 emit("ev-android-device-status", response.toString());
             } catch (Exception error) {
@@ -111,24 +129,41 @@ final class DeviceControlClient {
         });
     }
 
+    private static volatile long lastCommandElapsed;
+
+    /** Poll quickly while a task is in progress. */
+    static boolean recentlyActive() {
+        return lastCommandElapsed > 0 && SystemClock.elapsedRealtime() - lastCommandElapsed < 30_000L;
+    }
+
     void pollCommand() {
+        long now = SystemClock.elapsedRealtime();
+        long prev = lastGlobalPollElapsed.get();
+        if (now - prev < 300L || !lastGlobalPollElapsed.compareAndSet(prev, now)) return;
         if (!commandInFlight.compareAndSet(false, true)) return;
-        requests.execute(() -> {
+        commandExecutor.execute(() -> {
             try {
                 String token = credentials.read();
                 if (token == null) return;
                 JSONObject response = request("GET", "/api/agent/device/commands/next", null, token);
                 JSONObject command = response.optJSONObject("command");
                 if (command == null) return;
-                JSONObject result = AndroidCommandExecutor.execute(context, command);
                 String commandId = command.optString("id", "");
                 if (!commandId.matches("[0-9a-fA-F-]{36}")) {
                     emitCommandResult(command.optString("action", ""), false, false,
                             "INVALID_COMMAND_ID", "Android received an invalid command identifier.", null);
                     return;
                 }
-                JSONObject ack = request("POST", "/api/agent/device/commands/" + commandId + "/result", result, token);
-                if (!ack.optBoolean("accepted")) {
+                lastCommandElapsed = SystemClock.elapsedRealtime();
+                String operationKey = command.optString("operationId", "").trim();
+                String dedupeKey = operationKey.isEmpty() ? commandId : operationKey;
+                JSONObject result = completedCommands.get(dedupeKey);
+                if (result == null) {
+                    result = AndroidCommandExecutor.execute(context, command);
+                    completedCommands.put(dedupeKey, result);
+                }
+                JSONObject ack = postResultWithRetry(commandId, result, token);
+                if (ack == null || !ack.optBoolean("accepted")) {
                     emitCommandResult(command.optString("action", ""), false, false,
                             "RESULT_NOT_ACKNOWLEDGED", "The EV backend did not confirm the command result.", null);
                     return;
@@ -145,8 +180,31 @@ final class DeviceControlClient {
         });
     }
 
+    private JSONObject postResultWithRetry(String commandId, JSONObject result, String token) throws Exception {
+        Exception lastError = null;
+        for (int attempt = 0; attempt < 3; attempt++) {
+            try {
+                return request("POST", "/api/agent/device/commands/" + commandId + "/result", result, token);
+            } catch (RequestFailure failure) {
+                if (failure.statusCode >= 400 && failure.statusCode < 500) throw failure;
+                lastError = failure;
+            } catch (Exception ioError) {
+                lastError = ioError;
+            }
+            if (attempt < 2) {
+                try { Thread.sleep(400L * (attempt + 1)); }
+                catch (InterruptedException interrupted) {
+                    Thread.currentThread().interrupt();
+                    throw interrupted;
+                }
+            }
+        }
+        if (lastError != null) throw lastError;
+        return null;
+    }
+
     void disconnect() {
-        requests.execute(() -> {
+        controlExecutor.execute(() -> {
             try {
                 String token = credentials.read();
                 if (token == null) {
@@ -173,7 +231,8 @@ final class DeviceControlClient {
     }
 
     void close() {
-        requests.shutdownNow();
+        controlExecutor.shutdownNow();
+        commandExecutor.shutdownNow();
     }
 
     private JSONObject request(String method, String path, JSONObject body, String token) throws Exception {
@@ -271,6 +330,7 @@ final class DeviceControlClient {
     }
 
     private static String safeMessage(Exception error) {
+        if (error instanceof DeviceCredentialStore.CredentialCorruptedException && error.getMessage() != null) return error.getMessage();
         if (error instanceof RequestFailure && error.getMessage() != null) return error.getMessage();
         return "Secure Android device request failed. Check the network and device credential storage.";
     }

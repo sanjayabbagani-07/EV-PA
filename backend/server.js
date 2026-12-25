@@ -13,6 +13,14 @@ const INTERACTION = require('./interaction-brain');
 const PORT = Number(process.env.PORT || 8787);
 const API_TOKEN = process.env.EV_API_TOKEN || '';
 let agentRuntimePromise = null;
+let schedulerInterval = null;
+let schedulerTickInFlight = false;
+let cachedConnectors = {};
+
+async function refreshCachedConnectors() {
+  try { cachedConnectors = await connectorStatus(); } catch { /* keep last known state */ }
+  return cachedConnectors;
+}
 
 async function getAgentRuntime() {
   if (!agentRuntimePromise) {
@@ -34,16 +42,32 @@ async function getAgentRuntime() {
         store = new InMemoryStore();
         console.warn('[agent] DATABASE_URL is not configured; persistent memory and agent records are disabled.');
       }
-      return createAgentRuntime({
+      await refreshCachedConnectors();
+      const rt = createAgentRuntime({
         store,
         env: process.env,
         fetchImpl: globalThis.fetch,
+        getConnectors: () => cachedConnectors,
         waitUntil: (promise) => {
           Promise.resolve(promise).catch((error) => {
             console.error('[agent] background task failed:', String(error?.message || error).slice(0, 200));
           });
         }
       });
+      if (process.env.EV_MCP_SERVERS && rt.mcpManager) {
+        rt.mcpManager.refreshAll().catch(() => {});
+      }
+      if (process.env.EV_DISABLE_SCHEDULER_TIMER !== 'true' && !schedulerInterval && rt.api?.scheduler) {
+        schedulerInterval = setInterval(async () => {
+          if (schedulerTickInFlight) return;
+          schedulerTickInFlight = true;
+          try { await rt.api.scheduler.tick({}); }
+          catch (err) { console.error('[scheduler] tick error:', String(err?.message || err).slice(0, 160)); }
+          finally { schedulerTickInFlight = false; }
+        }, 30_000);
+        schedulerInterval.unref?.();
+      }
+      return rt;
     })().catch((error) => {
       agentRuntimePromise = null;
       console.error('[agent] runtime initialization failed:', String(error?.code || error?.cause?.code || error?.name || 'unknown error').slice(0, 80));
@@ -61,11 +85,16 @@ function readAgentBody(req) {
     error.code = 'UNSUPPORTED_MEDIA_TYPE';
     throw error;
   }
+  let maxBodyChars = 393216;
+  try {
+    const pathname = new URL(req.url, `http://${req.headers.host || 'localhost'}`).pathname.replace(/\/+$/, '');
+    if (pathname === '/api/agent/vision') maxBodyChars = 1_500_000;
+  } catch { /* keep default strict limit */ }
   return new Promise((resolve, reject) => {
     let data = '';
     req.on('data', chunk => {
       data += chunk;
-      if (data.length > 262144) {
+      if (data.length > maxBodyChars) {
         const error = new Error('Request body is too large');
         error.code = 'REQUEST_TOO_LARGE';
         reject(error);
@@ -436,6 +465,40 @@ const server=http.createServer(async(req,res)=>{
   res.setHeader('Vary', 'Origin');
   if(req.method==='OPTIONS') return json(res,204,{});
   const url=new URL(req.url,`http://${req.headers.host}`);
+  const streamMatch = req.method === 'GET' ? /^\/api\/agent\/tasks\/([^/]+)\/stream$/.exec(url.pathname) : null;
+  if (streamMatch) {
+    try {
+      const secret = String(process.env.EV_SESSION_SECRET || '');
+      if (secret.length < 32) return json(res, 503, { ok: false, code: 'AUTH_NOT_CONFIGURED', message: 'Agent auth is not configured.' });
+      const { bearerFrom, verifyToken } = await import('./agent/auth.mjs');
+      const claims = await verifyToken(bearerFrom(req.headers), secret, { scope: 'owner' });
+      if (!claims || claims.sub !== 'owner') return json(res, 401, { ok: false, code: 'UNAUTHORIZED', message: 'Sign in to stream tasks.' });
+      const runtime = await getAgentRuntime();
+      const task = await runtime.store.getTask(streamMatch[1], claims.sub);
+      if (!task) return json(res, 404, { ok: false, code: 'TASK_NOT_FOUND', message: 'Task not found.' });
+      res.writeHead(200, {
+        'Content-Type': 'text/event-stream; charset=utf-8',
+        'Cache-Control': 'no-cache, no-transform',
+        Connection: 'keep-alive',
+      });
+      const sendView = async (view) => {
+        if (res.writableEnded) return;
+        res.write(`event: task\ndata: ${JSON.stringify(view)}\n\n`);
+        if (['completed', 'failed', 'cancelled', 'timed_out', 'unverified', 'blocked', 'partial', 'expired'].includes(view.status)) {
+          unsubscribe();
+          res.end();
+        }
+      };
+      const unsubscribe = runtime.engine.subscribe(task.id, (view) => { sendView(view); });
+      req.on('close', () => unsubscribe());
+      await sendView(await runtime.engine.view(task));
+      return;
+    } catch {
+      if (!res.headersSent) return json(res, 500, { ok: false, code: 'AGENT_INTERNAL', message: 'Could not stream task.' });
+      res.end();
+      return;
+    }
+  }
   if(url.pathname === '/api/agent' || url.pathname.startsWith('/api/agent/')) {
     try {
       const runtime = await getAgentRuntime();

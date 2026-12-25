@@ -4,8 +4,12 @@ const SECRET_PATTERNS = [
   [/\bAQ\.[0-9A-Za-z_-]{20,}/g, '[redacted-key]'],
   [/\btvly-[0-9A-Za-z_-]{10,}/g, '[redacted-key]'],
   [/\bgsk_[0-9A-Za-z]{16,}/g, '[redacted-key]'],
+  [/\bsk-or-v1-[0-9A-Za-z_-]{16,}/g, '[redacted-key]'],
+  [/\bsk-ant-[0-9A-Za-z_-]{16,}/g, '[redacted-key]'],
   [/\bsk-[0-9A-Za-z_-]{16,}/g, '[redacted-key]'],
   [/\bBearer\s+[0-9A-Za-z._~+\/=-]{12,}/gi, 'Bearer [redacted]'],
+  [/\bBasic\s+[0-9A-Za-z+/=]{12,}/gi, 'Basic [redacted]'],
+  [/([?&](?:key|api_key|token|access_token|secret)=)[^&\s]+/gi, '$1[redacted]'],
   [/\beyJ[0-9A-Za-z_-]{8,}\.[0-9A-Za-z_-]{8,}\.[0-9A-Za-z_-]{8,}/g, '[redacted-jwt]'],
   [/\bv1\.[0-9A-Za-z_-]{16,}\.[0-9A-Za-z_-]{16,}/g, '[redacted-token]'],
 ];
