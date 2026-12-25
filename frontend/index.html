@@ -137,11 +137,15 @@
         <label class="api-key-label" for="tts-voice-select">EV speaking voice</label>
         <select id="tts-voice-select" class="voice-select" aria-describedby="tts-voice-help"><option value="">Loading voices from this device…</option></select>
         <p id="tts-voice-help" class="voice-setting-status">The chosen browser voice stays on this device. Voice availability depends on your browser.</p>
-        <label class="api-key-label" for="voice-input-language">Listening language</label>
-        <select id="voice-input-language" class="voice-select"><option value="en-IN">English (India)</option><option value="te-IN">Telugu (India)</option></select>
+        <label class="api-key-label" for="voice-input-language">Listening &amp; accent language</label>
+        <select id="voice-input-language" class="voice-select"><option value="en-IN">English (India)</option><option value="te-IN">Telugu (India)</option><option value="hi-IN">Hindi (India)</option><option value="en-US">English (US)</option></select>
+        <label class="api-key-label" for="tts-rate-slider">Speaking speed: <span id="tts-rate-value">0.95x</span></label>
+        <input id="tts-rate-slider" type="range" min="0.75" max="1.35" step="0.05" value="0.95">
+        <label class="api-key-label" for="tts-pitch-slider">Voice pitch: <span id="tts-pitch-value">1.00</span></label>
+        <input id="tts-pitch-slider" type="range" min="0.80" max="1.20" step="0.05" value="1.00">
         <p class="voice-setting-status">Microphone listens only while voice mode is on. Browser speech recognition may use the browser’s own speech service.</p>
         <label class="ev-toggle" for="tts-auto-read"><input id="tts-auto-read" type="checkbox"><span>Automatically read EV replies aloud in text chat</span></label>
-        <button id="tts-stop-button" class="voice-setting-button" type="button">Stop speaking</button>
+        <div class="api-key-actions"><button id="tts-test-button" class="api-key-save" type="button">Test voice</button><button id="tts-stop-button" class="voice-setting-button" type="button">Stop speaking</button></div>
         <p id="tts-status" class="voice-setting-status" role="status" aria-live="polite">Use the speaker button on a reply, or enable automatic reading.</p>
       </section>
       <section class="desktop-agent-settings" aria-labelledby="desktop-agent-title">
@@ -162,6 +166,8 @@
         <div class="voice-setting-heading"><strong>Personal memory</strong><small>Owner-approved facts are separate from chat history.</small></div>
         <p id="personal-memory-status" class="api-key-status" role="status" aria-live="polite">Sign in to review saved memories.</p>
         <div id="personal-memory-list" class="api-key-status" aria-live="polite"></div>
+        <div class="api-key-actions"><button id="ev-contact-call" type="button" class="api-key-clear">Choose contact to dial</button></div>
+        <p id="ev-contact-call-status" class="api-key-status" role="status" aria-live="polite">Android system picker opens only when you tap. EV never reads your contacts list and never places a call without your confirmation.</p>
         <label class="api-key-label" for="android-pairing-code">One-time pairing code</label>
         <input id="android-pairing-code" class="api-key-input" type="text" inputmode="text" autocomplete="one-time-code" autocapitalize="off" spellcheck="false" maxlength="48" pattern="[a-f0-9]{48}" placeholder="Paste the code on the EV Android app">
         <div class="api-key-actions"><button id="android-pair-device" type="button" class="api-key-save">Pair this phone</button><button id="android-disconnect-device" type="button" class="api-key-clear">Disconnect this phone</button></div>
@@ -204,6 +210,18 @@
         <div id="notif-list" class="api-key-status" aria-live="polite">Notifications disabled.</div>
         <div class="voice-setting-heading"><strong>Recent agent history</strong><small>Latest commands and verification outcomes.</small></div>
         <div id="command-history-list" class="api-key-status" aria-live="polite">Sign in to view history.</div>
+        <div class="voice-setting-heading"><strong>AI model providers</strong><small>Server-side configuration status. Keys never enter the browser.</small></div>
+        <div class="api-key-actions"><button id="ev-provider-refresh" type="button" class="api-key-clear">Refresh providers</button></div>
+        <p id="ev-provider-status" class="api-key-status" role="status" aria-live="polite">Sign in to check configured AI providers.</p>
+        <div id="ev-provider-list" class="api-key-status" aria-live="polite"></div>
+        <div class="voice-setting-heading"><strong>Private image analysis</strong><small>Analyze a JPEG, PNG, or WebP image (up to 1 MB). Images are not saved.</small></div>
+        <label class="api-key-label" for="ev-vision-file">Choose an image</label>
+        <input id="ev-vision-file" class="api-key-input" type="file" accept="image/jpeg,image/png,image/webp">
+        <label class="api-key-label" for="ev-vision-prompt">Question about this image</label>
+        <input id="ev-vision-prompt" class="api-key-input" type="text" maxlength="1000" placeholder="What is shown in this image?">
+        <div class="api-key-actions"><button id="ev-vision-analyze" type="button" class="api-key-save">Analyze image</button></div>
+        <p id="ev-vision-status" class="api-key-status" role="status" aria-live="polite">Sign in with the owner passphrase to analyze an image.</p>
+        <p id="ev-vision-result" class="api-key-status" aria-live="polite"></p>
       </section>
     </section>
     <a class="sheet-link" href="admin.html">▣ Admin dashboard</a>
@@ -211,7 +229,7 @@
   <div class="sheet-backdrop"></div>
 
   <script src="conversation-storage.js?v=1"></script>
-  <script src="script.js?v=ev-routines-1"></script>
+  <script src="script.js?v=ev-voice-clarity-1"></script>
   <script src="advanced-intelligence.js"></script>
   <script src="social-agent.js?v=local-preview-1"></script>
   <script>
