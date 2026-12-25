@@ -70,6 +70,26 @@ document.addEventListener("DOMContentLoaded", () => {
     const visionAnalyzeButton = document.getElementById("ev-vision-analyze");
     const visionStatus = document.getElementById("ev-vision-status");
     const visionResult = document.getElementById("ev-vision-result");
+    const onboardingPanel = document.getElementById("ev-onboarding");
+    const onboardingDismiss = document.getElementById("ev-onboarding-dismiss");
+    const onboardingSettings = document.getElementById("ev-onboarding-settings");
+    const onboardingDone = document.getElementById("ev-onboarding-done");
+    const floatingTask = document.getElementById("ev-floating-task");
+    const floatingTaskStatus = document.getElementById("ev-floating-task-status");
+    const floatingTaskText = document.getElementById("ev-floating-task-text");
+    const floatingTaskProgress = document.getElementById("ev-floating-task-progress");
+    const floatingTaskReview = document.getElementById("ev-floating-task-review");
+    const floatingTaskCancel = document.getElementById("ev-floating-task-cancel");
+    const overlayToggle = document.getElementById("ev-overlay-toggle");
+    const permRefreshButton = document.getElementById("ev-perm-refresh");
+    const permStatusText = document.getElementById("ev-perm-status");
+    const openNotifSettingsButton = document.getElementById("ev-open-notif-settings");
+    const openBatterySettingsButton = document.getElementById("ev-open-battery-settings");
+    const openAppSettingsButton = document.getElementById("ev-open-app-settings");
+    const ownerVoiceSensitivity = document.getElementById("ev-owner-voice-sensitivity");
+    const ownerVoiceEnrollButton = document.getElementById("ev-owner-voice-enroll");
+    const ownerVoiceClearButton = document.getElementById("ev-owner-voice-clear");
+    const ownerVoiceStatusText = document.getElementById("ev-owner-voice-status");
     const conversationStorageStatus = document.getElementById("conversation-storage-status");
     function setAndroidAccessibilityStatus(device) {
         if (!androidAccessibilityStatus) return;
@@ -308,7 +328,33 @@ document.addEventListener("DOMContentLoaded", () => {
         });
     }
 
+    let activeFloatingTaskId = "";
+    let activeFloatingTaskCard = null;
+    function syncFloatingTask(task, card) {
+        if (!floatingTask || !task) return;
+        const terminal = ["completed", "failed", "cancelled", "timed_out", "unverified", "blocked", "partial", "expired"].includes(task.canonicalStatus || task.status);
+        activeFloatingTaskId = task.id || activeFloatingTaskId;
+        activeFloatingTaskCard = card || activeFloatingTaskCard;
+        floatingTask.hidden = false;
+        if (floatingTaskStatus) floatingTaskStatus.textContent = task.canonicalStatus || task.status || "running";
+        if (floatingTaskText) floatingTaskText.textContent = String(task.text || "").slice(0, 140);
+        if (floatingTaskProgress) {
+            const detail = task.progress?.detail ? ` · ${task.progress.detail}` : "";
+            floatingTaskProgress.textContent = `${task.progress?.phase || task.status}${detail}`;
+        }
+        if (floatingTaskCancel) {
+            floatingTaskCancel.hidden = terminal;
+            floatingTaskCancel.disabled = terminal;
+        }
+        if (task.status === "awaiting_approval") window.evAssistantState = "approval";
+        else if (task.progress?.phase === "running_tool" || task.canonicalStatus === "running") window.evAssistantState = "executing";
+        else if (terminal) window.evAssistantState = "idle";
+        else window.evAssistantState = "solving";
+        window.dispatchEvent(new CustomEvent("ev:assistant-state", { detail: window.evAssistantState }));
+    }
+
     function renderMainAgentTask(card, task) {
+        syncFloatingTask(task, card);
         const status = card.querySelector(".agent-task-status");
         const events = card.querySelector(".agent-task-events");
         const approval = card.querySelector(".agent-task-approval");
@@ -2483,6 +2529,111 @@ async function startNewConversation() {
             visionAnalyzeButton.disabled = false;
         }
     });
+
+    const ONBOARDING_KEY = "ev.onboardingDone";
+    function dismissOnboarding(openSettings = false) {
+        if (onboardingPanel) onboardingPanel.hidden = true;
+        try { localStorage.setItem(ONBOARDING_KEY, "1"); } catch (_) { /* ignore */ }
+        if (openSettings) {
+            if (voiceSettings) voiceSettings.hidden = false;
+            settingsToggle?.setAttribute("aria-expanded", "true");
+            document.body.classList.add("menu-open");
+        }
+    }
+    try {
+        if (onboardingPanel && localStorage.getItem(ONBOARDING_KEY) !== "1") onboardingPanel.hidden = false;
+    } catch (_) { /* ignore */ }
+    onboardingDismiss?.addEventListener("click", () => dismissOnboarding(false));
+    onboardingDone?.addEventListener("click", () => dismissOnboarding(false));
+    onboardingSettings?.addEventListener("click", () => dismissOnboarding(true));
+
+    floatingTaskReview?.addEventListener("click", () => {
+        if (activeFloatingTaskCard) activeFloatingTaskCard.scrollIntoView({ behavior: "smooth", block: "center" });
+    });
+    floatingTaskCancel?.addEventListener("click", async () => {
+        if (!activeFloatingTaskId || !androidOwnerToken) return;
+        floatingTaskCancel.disabled = true;
+        try {
+            await androidAgentRequest(`/tasks/${encodeURIComponent(activeFloatingTaskId)}/cancel`, {
+                method: "POST",
+                token: androidOwnerToken,
+            });
+            if (floatingTaskStatus) floatingTaskStatus.textContent = "cancelled";
+            if (floatingTaskProgress) floatingTaskProgress.textContent = "Cancellation requested.";
+        } catch (error) {
+            if (floatingTaskProgress) floatingTaskProgress.textContent = error.message;
+            floatingTaskCancel.disabled = false;
+        }
+    });
+
+    function renderOwnerVoiceStatus(raw) {
+        if (!ownerVoiceStatusText) return;
+        let info = null;
+        try { info = typeof raw === "string" ? JSON.parse(raw || "{}") : raw; } catch (_) { info = null; }
+        if (!info || typeof info !== "object") {
+            ownerVoiceStatusText.textContent = "Owner voice status unavailable.";
+            return;
+        }
+        if (ownerVoiceSensitivity && ["low", "balanced", "high"].includes(info.sensitivity)) {
+            ownerVoiceSensitivity.value = info.sensitivity;
+        }
+        ownerVoiceStatusText.textContent = info.enrolled
+            ? `Owner voice enrolled (${info.samples || 0} samples · sensitivity: ${info.sensitivity || "balanced"}).`
+            : `Not enrolled yet · sensitivity: ${info.sensitivity || "balanced"}.`;
+    }
+
+    function refreshNativePermissions() {
+        if (!window.EVNative?.permissionStatus) return;
+        try {
+            const p = JSON.parse(window.EVNative.permissionStatus() || "{}");
+            if (overlayToggle && typeof p.overlayVisible === "boolean") overlayToggle.checked = p.overlayVisible;
+            if (permStatusText) {
+                const label = (v) => (v ? "ON" : "OFF");
+                permStatusText.textContent = `Mic: ${label(p.microphone)} · Notifications: ${label(p.notifications)} · Accessibility: ${label(p.accessibility)} · Screen capture: ${label(p.screenCapture)} · Emblem: ${label(p.overlayVisible)}`;
+            }
+            if (window.EVNative.ownerVoiceStatus) renderOwnerVoiceStatus(window.EVNative.ownerVoiceStatus());
+        } catch (_) {
+            if (permStatusText) permStatusText.textContent = "Could not read Android permission status.";
+        }
+    }
+
+    overlayToggle?.addEventListener("change", () => {
+        if (!window.EVNative?.setOverlayEnabled) {
+            if (permStatusText) permStatusText.textContent = "Floating EV emblem toggle requires the EV Android app.";
+            return;
+        }
+        try {
+            window.EVNative.setOverlayEnabled(Boolean(overlayToggle.checked));
+            refreshNativePermissions();
+        } catch (_) { /* ignore */ }
+    });
+    permRefreshButton?.addEventListener("click", () => {
+        if (!window.EVNative?.permissionStatus) {
+            if (permStatusText) permStatusText.textContent = "Open inside the EV Android app to inspect live device permissions.";
+            return;
+        }
+        refreshNativePermissions();
+    });
+    openNotifSettingsButton?.addEventListener("click", () => { try { window.EVNative?.openNotificationSettings?.(); } catch (_) { } });
+    openBatterySettingsButton?.addEventListener("click", () => { try { window.EVNative?.openBatterySettings?.(); } catch (_) { } });
+    openAppSettingsButton?.addEventListener("click", () => { try { window.EVNative?.openAppSettings?.(); } catch (_) { } });
+    ownerVoiceEnrollButton?.addEventListener("click", () => {
+        if (!window.EVNative?.enrollOwnerVoice) {
+            if (ownerVoiceStatusText) ownerVoiceStatusText.textContent = "Owner voice enrollment requires the EV Android app.";
+            return;
+        }
+        try { window.EVNative.enrollOwnerVoice(); } catch (_) { }
+    });
+    ownerVoiceClearButton?.addEventListener("click", () => {
+        if (!window.EVNative?.clearOwnerVoiceProfile) return;
+        try { window.EVNative.clearOwnerVoiceProfile(); } catch (_) { }
+    });
+    ownerVoiceSensitivity?.addEventListener("change", () => {
+        if (!window.EVNative?.setVoiceSensitivity) return;
+        try { window.EVNative.setVoiceSensitivity(ownerVoiceSensitivity.value); } catch (_) { }
+    });
+    window.addEventListener("ev-native-owner-voice", (event) => renderOwnerVoiceStatus(event.detail));
+    if (window.EVNative?.permissionStatus) refreshNativePermissions();
 
     appNoteSaveButton?.addEventListener("click", async () => {
         if (!androidOwnerToken) return;
