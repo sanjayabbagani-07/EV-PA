@@ -60,6 +60,16 @@ document.addEventListener("DOMContentLoaded", () => {
     const notifOptInToggle = document.getElementById("notif-opt-in");
     const notifList = document.getElementById("notif-list");
     const commandHistoryList = document.getElementById("command-history-list");
+    const contactCallButton = document.getElementById("ev-contact-call");
+    const contactCallStatus = document.getElementById("ev-contact-call-status");
+    const providerRefreshButton = document.getElementById("ev-provider-refresh");
+    const providerStatus = document.getElementById("ev-provider-status");
+    const providerList = document.getElementById("ev-provider-list");
+    const visionFileInput = document.getElementById("ev-vision-file");
+    const visionPromptInput = document.getElementById("ev-vision-prompt");
+    const visionAnalyzeButton = document.getElementById("ev-vision-analyze");
+    const visionStatus = document.getElementById("ev-vision-status");
+    const visionResult = document.getElementById("ev-vision-result");
     const conversationStorageStatus = document.getElementById("conversation-storage-status");
     function setAndroidAccessibilityStatus(device) {
         if (!androidAccessibilityStatus) return;
@@ -1092,8 +1102,8 @@ async function askGemini(interaction = null) {
         }
 
         utterance.lang = targetLanguage;
-        utterance.rate = 0.95;
-        utterance.pitch = 1.0;
+        utterance.rate = preferredTtsRate;
+        utterance.pitch = preferredTtsPitch;
         activeUtterance = utterance;
         activeSpeakButton = button;
         if (button) {
@@ -1997,14 +2007,77 @@ async function startNewConversation() {
         }
     }
 
+    const ttsRateSlider = document.getElementById("tts-rate-slider");
+    const ttsRateValue = document.getElementById("tts-rate-value");
+    const ttsPitchSlider = document.getElementById("tts-pitch-slider");
+    const ttsPitchValue = document.getElementById("tts-pitch-value");
+    const ttsTestButton = document.getElementById("tts-test-button");
+    const TTS_RATE_KEY = "ev.ttsRate";
+    const TTS_PITCH_KEY = "ev.ttsPitch";
+    let preferredTtsRate = 0.95;
+    let preferredTtsPitch = 1.0;
+
+    function getNativeVoices() {
+        try {
+            if (!window.EVNative?.getAvailableVoices) return [];
+            const parsed = JSON.parse(window.EVNative.getAvailableVoices() || "[]");
+            return Array.isArray(parsed) ? parsed : [];
+        } catch (_) {
+            return [];
+        }
+    }
+
     function initializeVoiceControls() {
+        try {
+            const savedRate = Number(localStorage.getItem(TTS_RATE_KEY));
+            if (Number.isFinite(savedRate) && savedRate >= 0.75 && savedRate <= 1.35) preferredTtsRate = savedRate;
+            const savedPitch = Number(localStorage.getItem(TTS_PITCH_KEY));
+            if (Number.isFinite(savedPitch) && savedPitch >= 0.8 && savedPitch <= 1.2) preferredTtsPitch = savedPitch;
+        } catch (_) { /* Keep defaults. */ }
+
+        if (ttsRateSlider) {
+            ttsRateSlider.value = preferredTtsRate.toFixed(2);
+            if (ttsRateValue) ttsRateValue.textContent = `${preferredTtsRate.toFixed(2)}x`;
+            try { window.EVNative?.setTtsRate?.(preferredTtsRate); } catch (_) { }
+            ttsRateSlider.addEventListener("input", () => {
+                const v = Math.min(1.35, Math.max(0.75, Number(ttsRateSlider.value) || 0.95));
+                preferredTtsRate = v;
+                if (ttsRateValue) ttsRateValue.textContent = `${v.toFixed(2)}x`;
+                try { localStorage.setItem(TTS_RATE_KEY, String(v)); } catch (_) { }
+                try { window.EVNative?.setTtsRate?.(v); } catch (_) { }
+            });
+        }
+        if (ttsPitchSlider) {
+            ttsPitchSlider.value = preferredTtsPitch.toFixed(2);
+            if (ttsPitchValue) ttsPitchValue.textContent = preferredTtsPitch.toFixed(2);
+            try { window.EVNative?.setTtsPitch?.(preferredTtsPitch); } catch (_) { }
+            ttsPitchSlider.addEventListener("input", () => {
+                const v = Math.min(1.2, Math.max(0.8, Number(ttsPitchSlider.value) || 1.0));
+                preferredTtsPitch = v;
+                if (ttsPitchValue) ttsPitchValue.textContent = v.toFixed(2);
+                try { localStorage.setItem(TTS_PITCH_KEY, String(v)); } catch (_) { }
+                try { window.EVNative?.setTtsPitch?.(v); } catch (_) { }
+            });
+        }
+        ttsTestButton?.addEventListener("click", () => {
+            const lang = voiceInputLanguage?.value || "en-IN";
+            const sample = lang === "te-IN"
+                ? "నమస్కారం Boss, నేను E V. నా వాయిస్ ఇప్పుడు స్పష్టంగా వినిపిస్తోంది."
+                : lang === "hi-IN"
+                    ? "नमस्ते Boss, मैं E V हूँ। मेरी आवाज़ अब साफ़ और तैयार है।"
+                    : "Hello Boss, I am EV. My voice is tuned and ready to talk clearly.";
+            speak(sample);
+            if (ttsStatus) ttsStatus.textContent = `Testing voice (${lang}, ${preferredTtsRate.toFixed(2)}x)…`;
+        });
         if (voiceInputLanguage) {
+            const allowedLangs = ["en-IN", "te-IN", "hi-IN", "en-US"];
             let savedLanguage = "en-IN";
             try { savedLanguage = localStorage.getItem(VOICE_INPUT_LANGUAGE_KEY) || savedLanguage; } catch (_) { /* Keep default. */ }
-            if (!["en-IN", "te-IN"].includes(savedLanguage)) savedLanguage = "en-IN";
+            if (!allowedLangs.includes(savedLanguage)) savedLanguage = "en-IN";
             voiceInputLanguage.value = savedLanguage;
+            try { window.EVNative?.setVoiceLanguage?.(savedLanguage); } catch (_) { /* Optional native bridge. */ }
             voiceInputLanguage.addEventListener("change", () => {
-                const language = voiceInputLanguage.value === "te-IN" ? "te-IN" : "en-IN";
+                const language = allowedLangs.includes(voiceInputLanguage.value) ? voiceInputLanguage.value : "en-IN";
                 try { localStorage.setItem(VOICE_INPUT_LANGUAGE_KEY, language); } catch (_) { /* Session-only preference. */ }
                 if (recognition) recognition.lang = language;
                 try { window.EVNative?.setVoiceLanguage?.(language); } catch (_) { /* Optional native bridge. */ }
@@ -2017,12 +2090,35 @@ async function startNewConversation() {
         ttsVoiceSelect?.addEventListener("change", () => {
             try { localStorage.setItem(TTS_VOICE_KEY, ttsVoiceSelect.value); } catch (_) { /* Use this page's selection only. */ }
             const voice = getSelectedTtsVoice(window.speechSynthesis?.getVoices?.() || []);
-            try { window.EVNative?.setTtsVoice?.(voice?.name || ttsVoiceSelect.value || "auto"); } catch (_) { /* Optional native bridge. */ }
+            const chosenName = voice?.name || ttsVoiceSelect.value || "auto";
+            try { window.EVNative?.setTtsVoice?.(chosenName); } catch (_) { /* Optional native bridge. */ }
             if (ttsVoiceHelp) ttsVoiceHelp.textContent = voice
                 ? `EV will keep using ${voice.name} (${voice.lang}) on this device.`
-                : "EV will follow the browser’s language-based voice choice.";
+                : (chosenName !== "auto" ? `EV will use native voice ${chosenName}.` : "EV will follow the device’s cleanest language-based voice.");
         });
-        if ("speechSynthesis" in window) {
+        const nativeVoices = getNativeVoices();
+        const preferNativeVoices = nativeVoices.length > 0 && (!("speechSynthesis" in window) || /Android/i.test(navigator.userAgent || ""));
+        if (preferNativeVoices && ttsVoiceSelect) {
+            let savedNative = "auto";
+            try { savedNative = localStorage.getItem(TTS_VOICE_KEY) || "auto"; } catch (_) { /* Keep default. */ }
+            const autoOpt = document.createElement("option");
+            autoOpt.value = "auto";
+            autoOpt.textContent = "Automatic cleanest voice";
+            ttsVoiceSelect.replaceChildren(autoOpt, ...nativeVoices.map((nv) => {
+                const opt = document.createElement("option");
+                opt.value = nv.name;
+                opt.textContent = `${nv.name} · ${nv.locale}`;
+                return opt;
+            }));
+            const hasSaved = savedNative === "auto" || nativeVoices.some((nv) => nv.name === savedNative);
+            ttsVoiceSelect.value = hasSaved ? savedNative : "auto";
+            try { window.EVNative?.setTtsVoice?.(ttsVoiceSelect.value); } catch (_) { /* Optional native bridge. */ }
+            if (ttsVoiceHelp) {
+                ttsVoiceHelp.textContent = ttsVoiceSelect.value === "auto"
+                    ? "EV automatically picks the cleanest on-device Android voice for each language."
+                    : `EV will keep using native voice ${ttsVoiceSelect.value} on this phone.`;
+            }
+        } else if ("speechSynthesis" in window) {
             populateTtsVoiceOptions();
             window.speechSynthesis.onvoiceschanged = populateTtsVoiceOptions;
         } else {
@@ -2248,8 +2344,144 @@ async function startNewConversation() {
                     commandHistoryList.appendChild(p);
                 }
             }
+            await loadOwnerProviders();
         } catch (_) { /* ignore when signed out or partial */ }
     }
+
+    async function loadOwnerProviders() {
+        if (!providerList) return;
+        if (!androidOwnerToken) {
+            if (providerStatus) providerStatus.textContent = "Sign in to check configured AI providers.";
+            providerList.replaceChildren();
+            return;
+        }
+        try {
+            if (providerStatus) providerStatus.textContent = "Checking server-side AI providers…";
+            const data = await androidAgentRequest("/models", { token: androidOwnerToken });
+            const items = Array.isArray(data.providers) ? data.providers : [];
+            providerList.replaceChildren();
+            if (!items.length) {
+                if (providerStatus) providerStatus.textContent = "No providers reported by the backend.";
+                return;
+            }
+            const configuredCount = items.filter((p) => p.configured).length;
+            if (providerStatus) {
+                providerStatus.textContent = `${configuredCount} of ${items.length} provider${items.length === 1 ? "" : "s"} configured · default model: ${data.defaultModel || "gemini-3.8-flash"}.`;
+            }
+            for (const p of items) {
+                const row = document.createElement("div");
+                row.className = "android-device-row";
+                const info = document.createElement("span");
+                const caps = [p.vision ? "vision" : "", p.tools ? "tools" : ""].filter(Boolean).join(", ");
+                info.textContent = `${p.id} · ${p.configured ? "configured" : "not configured"} · ${p.model || "default"}${caps ? ` (${caps})` : ""}`;
+                const testBtn = document.createElement("button");
+                testBtn.type = "button";
+                testBtn.className = "api-key-clear";
+                testBtn.textContent = "Test";
+                testBtn.disabled = !p.configured;
+                testBtn.addEventListener("click", async () => {
+                    testBtn.disabled = true;
+                    if (providerStatus) providerStatus.textContent = `Testing ${p.id} connection…`;
+                    try {
+                        const result = await androidAgentRequest("/providers/test", {
+                            method: "POST",
+                            token: androidOwnerToken,
+                            body: { provider: p.id },
+                            timeoutMs: 20000,
+                        });
+                        const ms = result?.test?.elapsedMs;
+                        if (providerStatus) providerStatus.textContent = `${p.id} connection verified${typeof ms === "number" ? ` in ${ms} ms` : ""}.`;
+                    } catch (error) {
+                        if (providerStatus) providerStatus.textContent = `${p.id} test failed: ${error.message}`;
+                    } finally {
+                        testBtn.disabled = !p.configured;
+                    }
+                });
+                row.append(info, testBtn);
+                providerList.appendChild(row);
+            }
+        } catch (error) {
+            if (providerStatus) providerStatus.textContent = error.message || "Could not load AI provider status.";
+        }
+    }
+
+    providerRefreshButton?.addEventListener("click", () => {
+        loadOwnerProviders();
+    });
+
+    contactCallButton?.addEventListener("click", () => {
+        if (window.EVNative?.chooseContactToCall) {
+            try {
+                window.EVNative.chooseContactToCall();
+                if (contactCallStatus) contactCallStatus.textContent = "Opening Android system contact picker…";
+            } catch (_) {
+                if (contactCallStatus) contactCallStatus.textContent = "Could not open the Android contact picker.";
+            }
+        } else if (contactCallStatus) {
+            contactCallStatus.textContent = "Private contact picking requires the EV Android app on your phone.";
+        }
+    });
+
+    window.addEventListener("ev-contact-call-status", (event) => {
+        if (!contactCallStatus) return;
+        const detail = typeof event.detail === "string" ? event.detail : (event.detail?.message || "");
+        if (detail) contactCallStatus.textContent = detail;
+    });
+
+    visionAnalyzeButton?.addEventListener("click", async () => {
+        if (!androidOwnerToken) {
+            if (visionStatus) visionStatus.textContent = "Sign in with the owner passphrase before analyzing an image.";
+            return;
+        }
+        const file = visionFileInput?.files?.[0] || null;
+        const allowedTypes = ["image/jpeg", "image/png", "image/webp"];
+        if (!file) {
+            if (visionStatus) visionStatus.textContent = "Choose a JPEG, PNG, or WebP image first.";
+            return;
+        }
+        if (!allowedTypes.includes(file.type)) {
+            if (visionStatus) visionStatus.textContent = "Only JPEG, PNG, and WebP images are supported.";
+            return;
+        }
+        if (file.size > 1_000_000) {
+            if (visionStatus) visionStatus.textContent = "Images are limited to 1 MB.";
+            return;
+        }
+        const prompt = (visionPromptInput?.value || "").trim() || "Describe what is shown in this image clearly.";
+        if (prompt.length < 3 || prompt.length > 1000) {
+            if (visionStatus) visionStatus.textContent = "Enter a question between 3 and 1000 characters.";
+            return;
+        }
+        visionAnalyzeButton.disabled = true;
+        if (visionStatus) visionStatus.textContent = "Analyzing image securely (image is not saved)…";
+        if (visionResult) visionResult.textContent = "";
+        try {
+            const dataUrl = await new Promise((resolve, reject) => {
+                const reader = new FileReader();
+                reader.onload = () => resolve(String(reader.result || ""));
+                reader.onerror = () => reject(new Error("Could not read the selected image."));
+                reader.readAsDataURL(file);
+            });
+            const commaIdx = dataUrl.indexOf(",");
+            const imageData = commaIdx >= 0 ? dataUrl.slice(commaIdx + 1) : "";
+            if (!imageData) throw new Error("Selected image could not be encoded.");
+            const data = await androidAgentRequest("/vision", {
+                method: "POST",
+                token: androidOwnerToken,
+                body: { prompt, mimeType: file.type, imageData },
+                timeoutMs: 30000,
+            });
+            const analysis = data.analysis || {};
+            if (visionResult) visionResult.textContent = analysis.text || "No analysis text returned.";
+            if (visionStatus) {
+                visionStatus.textContent = `Analyzed via ${analysis.provider || "provider"}${analysis.model ? ` (${analysis.model})` : ""}. Image was not stored.`;
+            }
+        } catch (error) {
+            if (visionStatus) visionStatus.textContent = error.message || "Image analysis failed.";
+        } finally {
+            visionAnalyzeButton.disabled = false;
+        }
+    });
 
     appNoteSaveButton?.addEventListener("click", async () => {
         if (!androidOwnerToken) return;
