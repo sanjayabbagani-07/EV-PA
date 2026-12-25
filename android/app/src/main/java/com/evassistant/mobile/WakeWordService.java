@@ -120,6 +120,7 @@ public final class WakeWordService extends Service {
         super.onCreate();
         audioManager = (AudioManager) getSystemService(AUDIO_SERVICE);
         ownerVoiceProfile = new OwnerVoiceProfile(this);
+        languageTag = VoiceClarity.getLanguage(this);
         createChannel();
         if (!hasRecordAudioPermission()) {
             emitVoiceState("permission_revoked");
@@ -222,16 +223,12 @@ public final class WakeWordService extends Service {
     }
 
     private void applyTtsLanguage() {
+        applyTtsLanguage(null);
+    }
+
+    private void applyTtsLanguage(String sampleText) {
         if (!ttsReady || tts == null) return;
-        Locale preferred;
-        if ("te-IN".equals(languageTag)) preferred = new Locale("te", "IN");
-        else if ("hi-IN".equals(languageTag)) preferred = new Locale("hi", "IN");
-        else if ("en-US".equals(languageTag)) preferred = Locale.US;
-        else preferred = new Locale("en", "IN");
-        int result = tts.setLanguage(preferred);
-        if (result == TextToSpeech.LANG_MISSING_DATA || result == TextToSpeech.LANG_NOT_SUPPORTED) {
-            tts.setLanguage(new Locale("en", "IN"));
-        }
+        VoiceClarity.applyVoiceSettings(this, tts, languageTag, sampleText);
     }
 
     private Intent speechIntent() {
@@ -421,11 +418,13 @@ public final class WakeWordService extends Service {
     }
 
     private void speak(String value) {
-        if (value == null || value.trim().isEmpty()) return;
-        if (!ttsReady || tts == null) { pendingSpeech = value; return; }
+        String cleaned = VoiceClarity.cleanForSpeech(value);
+        if (cleaned.isEmpty()) return;
+        if (!ttsReady || tts == null) { pendingSpeech = cleaned; return; }
+        applyTtsLanguage(cleaned);
         requestAudioFocus();
         // Chunk by sentence boundaries for crisp barge-in cancellation.
-        String[] chunks = value.split("(?<=[.!?।])\\s+");
+        String[] chunks = cleaned.split("(?<=[.!?।])\\s+");
         java.util.ArrayList<String> nonEmpty = new java.util.ArrayList<>();
         for (String raw : chunks) {
             String chunk = raw.trim();
@@ -562,8 +561,9 @@ public final class WakeWordService extends Service {
         }
         if (ACTION_SET_LANGUAGE.equals(action)) {
             String nextLang = intent.getStringExtra(EXTRA_LANGUAGE);
-            if ("te-IN".equals(nextLang) || "en-IN".equals(nextLang) || "en-US".equals(nextLang) || "hi-IN".equals(nextLang)) {
+            if (VoiceClarity.isSupportedLanguage(nextLang)) {
                 languageTag = nextLang;
+                VoiceClarity.setLanguage(this, nextLang);
                 applyTtsLanguage();
                 NotificationManager nm = (NotificationManager) getSystemService(NOTIFICATION_SERVICE);
                 if (nm != null) nm.notify(NOTIFICATION_ID, notification());
