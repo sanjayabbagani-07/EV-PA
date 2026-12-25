@@ -65,7 +65,7 @@ assert.match(frontend, /<img src="ev-icon\.png" alt="EV">/);
 assert.match(settings, /<img src="ev-icon\.png" alt="EV logo">/);
 assert.match(admin, /src="ev-icon\.png"/);
 assert.match(connectors, /src="ev-icon\.png"/);
-assert.match(home, /href="\/frontend\/ev-icon\.png"/);
+assert.match(home, /href="\.\/frontend\/ev-icon\.png"/);
 assert.doesNotMatch([frontend, settings, admin, connectors, home].join('\n'), /1789578396977-559ec457\.jpg/);
 assert.match(accessibility, /android:canRetrieveWindowContent="true"/);
 assert.doesNotMatch(accessibility, /accessibilityEventTypes|accessibilityFeedbackType/);

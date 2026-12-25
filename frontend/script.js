@@ -1995,6 +1995,7 @@ async function startNewConversation() {
             || voices.find((voice) => voiceOptionValue(voice) === previous)
             || voices.find((voice) => voice.lang?.toLowerCase() === (voiceInputLanguage?.value || "en-IN").toLowerCase())
             || voices.find((voice) => voice.lang?.toLowerCase().startsWith("en-in"))
+            || voices.find((voice) => voice.lang?.toLowerCase().startsWith("en-"))
             || voices.find((voice) => voice.default)
             || voices[0];
         if (chosen) {
