@@ -1026,11 +1026,40 @@ async function askGemini(interaction = null) {
         if (resumeVoice && voiceConversationActive) scheduleVoiceListening(350);
     }
 
+    function cleanTextForSpeech(raw) {
+        return String(raw || "")
+            .replace(/```[\s\S]*?```/g, " code block omitted. ")
+            .replace(/\[([^\]]+)]\([^)]+\)/g, "$1")
+            .replace(/`([^`]+)`/g, "$1")
+            .replace(/https?:\/\/\S+/gi, " link ")
+            .replace(/^\s*(?:[-*+•]|\d+[.)])\s+/gm, "")
+            .replace(/[*_~#>]+/g, " ")
+            .replace(/[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}\u{FE0F}]+/gu, " ")
+            .replace(/\bEV\b/g, "E V")
+            .replace(/\s+/g, " ")
+            .trim();
+    }
+
+    function scoreSpeechVoice(voice, targetLanguage) {
+        if (!voice) return -1000;
+        const lang = (voice.lang || "").toLowerCase();
+        const name = (voice.name || "").toLowerCase();
+        let score = 0;
+        if (lang === targetLanguage.toLowerCase()) score += 120;
+        else if (lang.startsWith(targetLanguage.toLowerCase().slice(0, 2))) score += 60;
+        else return -500;
+        if (voice.localService) score += 40;
+        if (/neural|natural|wavenet|studio|enhanced|google/.test(name)) score += 50;
+        if (/espeak|pico|compact|legacy/.test(name)) score -= 120;
+        return score;
+    }
+
     function speak(text, button = null) {
-        if (window.EVNative?.speakText && (!("speechSynthesis" in window) || wakeEnabled)) {
+        const speechText = cleanTextForSpeech(text);
+        if (!speechText) return;
+        if (window.EVNative?.speakText && (!("speechSynthesis" in window) || wakeEnabled || /Android/i.test(navigator.userAgent || ""))) {
             stopSpeaking(false);
             clearVoiceIdleTimer();
-            const speechText = String(text).replace(/\bEV\b/g, "E V");
             try { window.EVNative.speakText(speechText); } catch (_) { /* ignore */ }
             if (voiceConversationActive) scheduleVoiceListening(750);
             return;
@@ -1045,27 +1074,26 @@ async function askGemini(interaction = null) {
         if (voiceConversationActive && isListening && recognition) {
             try { recognition.stop(); } catch (_) { /* Already stopped by the browser. */ }
         }
-                const speechText = String(text).replace(/\bEV\b/g, "E V");
         const utterance = new SpeechSynthesisUtterance(speechText);
 
         const voices = window.speechSynthesis.getVoices();
         const isTelugu = /[\u0C00-\u0C7F]/.test(speechText);
-        const targetLanguage = isTelugu ? "te" : "en";
+        const targetLanguage = isTelugu ? "te-IN" : (voiceInputLanguage?.value === "hi-IN" ? "hi-IN" : (voiceInputLanguage?.value === "en-US" ? "en-US" : "en-IN"));
 
         const selectedVoice = getSelectedTtsVoice(voices);
         const matchingVoice =
-            selectedVoice?.lang?.toLowerCase().startsWith(targetLanguage)
+            selectedVoice?.lang?.toLowerCase().startsWith(targetLanguage.slice(0, 2).toLowerCase())
                 ? selectedVoice
-                : voices.find((voice) =>
-                    voice.lang?.toLowerCase().startsWith(targetLanguage)
-                );
+                : [...voices].sort((a, b) => scoreSpeechVoice(b, targetLanguage) - scoreSpeechVoice(a, targetLanguage))
+                    .find((voice) => scoreSpeechVoice(voice, targetLanguage) > 0);
 
         if (matchingVoice) {
             utterance.voice = matchingVoice;
         }
 
-        utterance.lang = isTelugu ? "te-IN" : "en-IN";
-        utterance.rate = 0.96;
+        utterance.lang = targetLanguage;
+        utterance.rate = 0.95;
+        utterance.pitch = 1.0;
         activeUtterance = utterance;
         activeSpeakButton = button;
         if (button) {
@@ -1989,6 +2017,7 @@ async function startNewConversation() {
         ttsVoiceSelect?.addEventListener("change", () => {
             try { localStorage.setItem(TTS_VOICE_KEY, ttsVoiceSelect.value); } catch (_) { /* Use this page's selection only. */ }
             const voice = getSelectedTtsVoice(window.speechSynthesis?.getVoices?.() || []);
+            try { window.EVNative?.setTtsVoice?.(voice?.name || ttsVoiceSelect.value || "auto"); } catch (_) { /* Optional native bridge. */ }
             if (ttsVoiceHelp) ttsVoiceHelp.textContent = voice
                 ? `EV will keep using ${voice.name} (${voice.lang}) on this device.`
                 : "EV will follow the browser’s language-based voice choice.";

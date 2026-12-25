@@ -112,8 +112,8 @@ android {
         applicationId = "com.evassistant.mobile"
         minSdk = 26
         targetSdk = 35
-        versionCode = 8
-        versionName = "0.6.0"
+        versionCode = 9
+        versionName = "0.6.1"
         buildConfigField("String", "EV_START_URL", "\"${evStartUrl.replace("\\", "\\\\").replace("\"", "\\\"")}\"")
         buildConfigField("String", "EV_BACKEND_URL", "\"${evBackendUrl.replace("\\", "\\\\").replace("\"", "\\\"")}\"")
     }

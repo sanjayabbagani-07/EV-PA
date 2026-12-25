@@ -509,25 +509,29 @@ public final class EVAccessibilityService extends AccessibilityService {
     @Override protected void onServiceConnected() {
         super.onServiceConnected();
         activeService = this;
-        if (overlay == null) overlay = new EVOverlay(this);
-        overlay.show();
-        AccessibilityServiceInfo info = getServiceInfo();
-        if (info != null) {
-            info.eventTypes = 0;
-            info.feedbackType = 0;
-            // Retrieve window roots only during explicit screen-read/action requests. EV still
-            // subscribes to no accessibility events and never streams screen contents.
-            info.flags = AccessibilityServiceInfo.FLAG_RETRIEVE_INTERACTIVE_WINDOWS
-                    | AccessibilityServiceInfo.FLAG_REPORT_VIEW_IDS;
-            info.notificationTimeout = 100;
-            setServiceInfo(info);
-        }
+        try {
+            if (overlay == null) overlay = new EVOverlay(this);
+            overlay.show();
+        } catch (RuntimeException ignored) { }
+        try {
+            AccessibilityServiceInfo info = getServiceInfo();
+            if (info != null) {
+                info.eventTypes = 0;
+                info.feedbackType = 0;
+                // Retrieve window roots only during explicit screen-read/action requests. EV still
+                // subscribes to no accessibility events and never streams screen contents.
+                info.flags = AccessibilityServiceInfo.FLAG_RETRIEVE_INTERACTIVE_WINDOWS
+                        | AccessibilityServiceInfo.FLAG_REPORT_VIEW_IDS;
+                info.notificationTimeout = 100;
+                setServiceInfo(info);
+            }
+        } catch (RuntimeException ignored) { }
         try {
             deviceControlClient = new DeviceControlClient(this, (event, payload) -> { });
             lastStatusAt = 0;
             commandHandler.removeCallbacks(commandPoll);
             commandHandler.post(commandPoll);
-        } catch (IllegalArgumentException ignored) {
+        } catch (RuntimeException ignored) {
             deviceControlClient = null;
         }
     }
