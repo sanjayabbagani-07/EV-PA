@@ -112,18 +112,26 @@ android {
         applicationId = "com.evassistant.mobile"
         minSdk = 26
         targetSdk = 35
-        versionCode = 9
-        versionName = "0.6.1"
+        versionCode = 10
+        versionName = "0.6.2"
         buildConfigField("String", "EV_START_URL", "\"${evStartUrl.replace("\\", "\\\\").replace("\"", "\\\"")}\"")
         buildConfigField("String", "EV_BACKEND_URL", "\"${evBackendUrl.replace("\\", "\\\\").replace("\"", "\\\"")}\"")
     }
 
     signingConfigs {
+        getByName("debug") {
+            enableV1Signing = true
+            enableV2Signing = true
+            enableV3Signing = true
+        }
         create("release") {
             releaseStoreFile?.let { storeFile = rootProject.file(it) }
             storePassword = releaseStorePassword
             keyAlias = releaseKeyAlias
             keyPassword = releaseKeyPassword
+            enableV1Signing = true
+            enableV2Signing = true
+            enableV3Signing = true
         }
     }
 
