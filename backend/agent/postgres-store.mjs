@@ -111,6 +111,7 @@ export class PostgresStore {
         "UPDATE ev_agent_records SET status = $2, updated_at = $3, data = $4::jsonb WHERE kind = 'task' AND id = $1 AND status = ANY($5::text[])",
         [id, data.status, new Date(finishedAt), JSON.stringify(data), ['queued', 'running', 'planning', 'verifying']],
       );
+      await this.expireApprovalsForTask(id, 'expired', data.userId);
       recovered.push(data);
     }
     return recovered;
@@ -243,7 +244,7 @@ export class PostgresStore {
       await client.query('BEGIN');
       await client.query('SELECT pg_advisory_xact_lock(hashtext($1))', [userId]);
       const { rows: countRows } = await client.query(
-        "SELECT count(*)::int AS count FROM ev_agent_records WHERE kind = 'memory' AND owner_id = $1",
+        "SELECT count(*)::int AS count FROM ev_agent_records WHERE kind = 'memory' AND owner_id = $1 AND (expires_at IS NULL OR expires_at > now())",
         [userId],
       );
       if (countRows[0].count >= this.maxMemoriesPerUser) {
@@ -903,6 +904,9 @@ export class PostgresStore {
   async sweep() {
     await this.#pool.query(
       "DELETE FROM ev_agent_records WHERE kind = 'pairing' AND (status <> 'pending' OR expires_at <= now())",
+    );
+    await this.#pool.query(
+      "DELETE FROM ev_agent_records WHERE kind = 'memory' AND expires_at IS NOT NULL AND expires_at <= now()",
     );
   }
 }

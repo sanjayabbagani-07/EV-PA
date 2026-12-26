@@ -73,13 +73,20 @@ export async function generate({
   if (BLOCKING_FINISH.has(finishReason)) throw new AgentError('MODEL_BLOCKED', 'The AI service declined this request.', { status: 422 });
 
   const parts = cand.content?.parts ?? [];
-  const functionCalls = parts.filter((p) => p.functionCall).map((p) => ({ name: String(p.functionCall.name || ''), args: p.functionCall.args ?? {}, id: p.functionCall.id }));
+  let hasInvalidCall = false;
+  const functionCalls = parts.filter((p) => p.functionCall).map((p) => {
+    const name = typeof p.functionCall.name === 'string' ? p.functionCall.name.trim() : '';
+    const rawArgs = p.functionCall.args;
+    const validArgs = rawArgs === undefined || (rawArgs !== null && typeof rawArgs === 'object' && !Array.isArray(rawArgs));
+    if (!name || !validArgs) hasInvalidCall = true;
+    return { name, args: validArgs ? (rawArgs ?? {}) : {}, id: p.functionCall.id };
+  });
   const text = parts.filter((p) => typeof p.text === 'string' && !p.thought).map((p) => p.text).join('').trim();
   return {
     // Keep the model turn verbatim (including any thought signatures) for the next request.
     content: cand.content ? { role: 'model', parts } : null,
     text, functionCalls, finishReason,
-    malformed: finishReason === 'MALFORMED_FUNCTION_CALL',
+    malformed: finishReason === 'MALFORMED_FUNCTION_CALL' || hasInvalidCall,
     usage: data.usageMetadata ?? null,
   };
 }

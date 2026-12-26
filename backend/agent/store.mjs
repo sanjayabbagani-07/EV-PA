@@ -81,6 +81,7 @@ export class InMemoryStore {
       }
       task._internal = null;
       task.updatedAt = finishedAt;
+      await this.expireApprovalsForTask(task.id, 'expired', task.userId);
       recovered.push(task);
     }
     return recovered;

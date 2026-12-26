@@ -87,7 +87,7 @@ export function matchFastCommand(text, { context = {}, registry, toolContext = {
         formatResult: (receipts) => {
           const r = receipts[0];
           if (!r) return 'Could not open URL.';
-          return r.status === 'verified' ? `Opened ${safeUrl}.` : r.summary || `Requested opening ${safeUrl}.`;
+          return r.status === 'verified' ? `Opened ${safeUrl}.` : r.summary || `Opening ${safeUrl} could not be verified.`;
         },
       };
     }
@@ -98,7 +98,7 @@ export function matchFastCommand(text, { context = {}, registry, toolContext = {
     return {
       route: 'fast_go_back',
       calls: [{ name: 'android.go_back', args: {} }],
-      formatResult: (receipts) => receipts[0]?.summary || 'Navigated back on the connected Android phone.',
+      formatResult: (receipts) => receipts[0]?.summary || 'Back navigation outcome could not be verified (no receipt recorded).',
     };
   }
 
@@ -109,7 +109,7 @@ export function matchFastCommand(text, { context = {}, registry, toolContext = {
     return {
       route: 'fast_global_action',
       calls: [{ name: 'android.global_action', args: { action } }],
-      formatResult: (receipts) => receipts[0]?.summary || `Performed Android ${action} action.`,
+      formatResult: (receipts) => receipts[0]?.summary || `Android ${action} outcome could not be verified (no receipt recorded).`,
     };
   }
 
@@ -121,7 +121,7 @@ export function matchFastCommand(text, { context = {}, registry, toolContext = {
     return {
       route: 'fast_swipe',
       calls: [{ name: 'android.swipe', args: { direction } }],
-      formatResult: (receipts) => receipts[0]?.summary || `Swiped ${direction} on Android.`,
+      formatResult: (receipts) => receipts[0]?.summary || `Swipe ${direction} outcome could not be verified (no receipt recorded).`,
     };
   }
   if ((scrollMatch || pageMatch) && hasTool('android.scroll')) {
@@ -131,7 +131,7 @@ export function matchFastCommand(text, { context = {}, registry, toolContext = {
     return {
       route: 'fast_scroll',
       calls: [{ name: 'android.scroll', args: { direction } }],
-      formatResult: (receipts) => receipts[0]?.summary || `Scrolled ${direction} on Android.`,
+      formatResult: (receipts) => receipts[0]?.summary || `Scroll ${direction} outcome could not be verified (no receipt recorded).`,
     };
   }
   if (REPEAT_SCROLL_RE.test(stripped) && hasTool('android.scroll')) {
@@ -141,7 +141,7 @@ export function matchFastCommand(text, { context = {}, registry, toolContext = {
       return {
         route: 'fast_repeat_scroll',
         calls: [{ name: 'android.scroll', args: { direction: prev.direction } }],
-        formatResult: (receipts) => receipts[0]?.summary || `Scrolled ${prev.direction} again on Android.`,
+        formatResult: (receipts) => receipts[0]?.summary || `Repeat scroll ${prev.direction} outcome could not be verified (no receipt recorded).`,
       };
     }
   }
@@ -153,7 +153,7 @@ export function matchFastCommand(text, { context = {}, registry, toolContext = {
     return {
       route: 'fast_media_control',
       calls: [{ name: 'android.media_control', args: { command } }],
-      formatResult: (receipts) => receipts[0]?.summary || `Sent media ${command} command.`,
+      formatResult: (receipts) => receipts[0]?.summary || `Media ${command} outcome could not be verified (no receipt recorded).`,
     };
   }
 
@@ -167,7 +167,7 @@ export function matchFastCommand(text, { context = {}, registry, toolContext = {
     return {
       route: 'fast_adjust_volume',
       calls: [{ name: 'android.adjust_volume', args: { stream: 'media', action } }],
-      formatResult: (receipts) => receipts[0]?.summary || `Adjusted media volume (${action}).`,
+      formatResult: (receipts) => receipts[0]?.summary || `Media volume (${action}) outcome could not be verified (no receipt recorded).`,
     };
   }
 
@@ -187,7 +187,7 @@ export function matchFastCommand(text, { context = {}, registry, toolContext = {
     return {
       route: 'fast_open_settings',
       calls: [{ name: 'android.open_settings', args: { panel } }],
-      formatResult: (receipts) => receipts[0]?.summary || `Opened Android ${panel} settings.`,
+      formatResult: (receipts) => receipts[0]?.summary || `Opening Android ${panel} settings could not be verified (no receipt recorded).`,
     };
   }
 
@@ -198,7 +198,7 @@ export function matchFastCommand(text, { context = {}, registry, toolContext = {
       calls: [{ name: 'android.get_visible_state', args: {} }],
       formatResult: (receipts, executions) => {
         const d = executions?.[0]?.data;
-        if (!d) return receipts[0]?.summary || 'Inspected the Android screen.';
+        if (!d) return receipts[0]?.summary || 'Screen inspection could not be verified (no screen data returned).';
         const labels = Array.isArray(d.visibleLabels) ? d.visibleLabels.slice(0, 8).join(', ') : '';
         return `Active app: ${d.packageName || 'unknown'}. ${labels ? `Visible items: ${labels}.` : 'No readable labels found.'}`;
       },
@@ -251,7 +251,7 @@ export function matchFastCommand(text, { context = {}, registry, toolContext = {
       calls: [{ name: 'get_time', args: { ...(context.timeZone ? { timeZone: context.timeZone } : {}) } }],
       formatResult: (receipts, executions) => {
         const formatted = executions?.[0]?.data?.formatted;
-        return formatted ? `It is ${formatted}.` : (receipts?.[0]?.summary || 'Checked the current time.');
+        return formatted ? `It is ${formatted}.` : (receipts?.[0]?.summary || 'Could not verify the current time.');
       },
     };
   }

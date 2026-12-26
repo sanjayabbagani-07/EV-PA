@@ -46,7 +46,11 @@
     thinking: "PROCESSING",
     speaking: "SPEAKING",
     approval: "AWAITING APPROVAL",
-    executing: "EXECUTING"
+    executing: "EXECUTING",
+    failed: "FAILED",
+    blocked: "BLOCKED",
+    unverified: "UNVERIFIED",
+    cancelled: "CANCELLED"
   };
   function evState() {
     const v = window.evVoiceState || {};
@@ -54,12 +58,16 @@
     if (v.listening) return "listening";
     if (window.evAssistantState === "approval") return "approval";
     if (window.evAssistantState === "executing") return "executing";
+    if (window.evAssistantState === "failed") return "failed";
+    if (window.evAssistantState === "blocked") return "blocked";
+    if (window.evAssistantState === "unverified") return "unverified";
+    if (window.evAssistantState === "cancelled") return "cancelled";
     if (v.processing || window.evAssistantState === "solving") return "thinking";
     return "standby";
   }
   function drawReactor(t, st) {
     const x = rc.getContext("2d"), W = rc.width, cx = W / 2, R = W / 2 - 6;
-    const act = { standby: .25, listening: .9, thinking: .7, speaking: 1, approval: .85, executing: .95 }[st] || .25;
+    const act = { standby: .25, listening: .9, thinking: .7, speaking: 1, approval: .85, executing: .95, failed: .75, blocked: .7, unverified: .55, cancelled: .3 }[st] || .25;
     const pulse = .5 + .5 * Math.sin(t * (1.6 + act * 3.2));
     x.clearRect(0, 0, W, W);
     const g = x.createRadialGradient(cx, cx, R * .1, cx, cx, R);
@@ -71,10 +79,12 @@
     for (let i = 0; i < N; i++) { const a = i / N * TAU; x.beginPath(); x.moveTo(cx, cx); x.lineTo(cx + Math.cos(a) * wr, cx + Math.sin(a) * wr); x.stroke(); }
     for (let r = 1; r <= 5; r++) { const rr = wr * r / 5; x.beginPath(); for (let i = 0; i <= N; i++) { const a = i / N * TAU, am = (i + .5) / N * TAU, px = cx + Math.cos(a) * rr, py = cx + Math.sin(a) * rr; if (!i) x.moveTo(px, py); else { x.quadraticCurveTo(cx + Math.cos(am - 0) * rr * .93, cx + Math.sin(am) * rr * .93, px, py); } } x.stroke(); }
     // outer ticks + rotating arcs
-    x.strokeStyle = st === "approval" ? "rgba(245,158,11,.85)" : "rgba(79,134,255,.75)"; x.lineWidth = 2;
+    const ringSoft = (st === "approval" || st === "unverified") ? "rgba(245,158,11,.85)" : (st === "failed" || st === "blocked") ? "rgba(255,59,70,.85)" : "rgba(79,134,255,.75)";
+    const ringStrong = (st === "approval" || st === "unverified") ? "rgba(245,158,11,.95)" : (st === "failed" || st === "blocked") ? "rgba(255,59,70,.95)" : "rgba(79,134,255,.9)";
+    x.strokeStyle = ringSoft; x.lineWidth = 2;
     const rot = t * (.25 + act * .9);
     for (let i = 0; i < 60; i++) { const a = i / 60 * TAU + rot * .2, r1 = R * .9, r2 = R * (i % 5 ? .93 : .97); x.beginPath(); x.moveTo(cx + Math.cos(a) * r1, cx + Math.sin(a) * r1); x.lineTo(cx + Math.cos(a) * r2, cx + Math.sin(a) * r2); x.stroke(); }
-    x.lineWidth = 5; x.strokeStyle = st === "approval" ? "rgba(245,158,11,.95)" : "rgba(79,134,255,.9)";
+    x.lineWidth = 5; x.strokeStyle = ringStrong;
     for (let k = 0; k < 3; k++) { x.beginPath(); x.arc(cx, cx, R * .86, rot + k * TAU / 3, rot + k * TAU / 3 + .9 + .4 * act); x.stroke(); }
     // emblem
     const s = R * .72 / 100;

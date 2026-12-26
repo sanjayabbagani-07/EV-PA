@@ -153,15 +153,22 @@ export async function generateOpenAICompatible({
   let malformed = false;
   const functionCalls = [];
   for (const tc of toolCalls) {
+    const callName = typeof tc.function?.name === 'string' ? tc.function.name.trim() : '';
+    if (!callName) malformed = true;
     let args = {};
     try {
-      args = typeof tc.function?.arguments === 'string' && tc.function.arguments.trim()
+      const parsed = typeof tc.function?.arguments === 'string' && tc.function.arguments.trim()
         ? JSON.parse(tc.function.arguments)
         : (tc.function?.arguments ?? {});
+      if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) {
+        malformed = true;
+      } else {
+        args = parsed;
+      }
     } catch {
       malformed = true;
     }
-    functionCalls.push({ name: String(tc.function?.name || ''), args, id: tc.id });
+    functionCalls.push({ name: callName, args, id: tc.id });
   }
   const text = typeof msg.content === 'string' ? msg.content.trim() : '';
   const parts = [];
@@ -238,8 +245,20 @@ export async function generateAnthropic({
   const data = await res.json().catch(() => ({}));
   if (!res.ok) throw mapProviderHttpError('anthropic', res.status, data);
   const contentBlocks = Array.isArray(data?.content) ? data.content : [];
-  const functionCalls = contentBlocks.filter((b) => b.type === 'tool_use').map((b) => ({ name: String(b.name || ''), args: b.input ?? {}, id: b.id }));
+  if (!contentBlocks.length) {
+    throw new AgentError('MODEL_EMPTY', 'Anthropic returned no answer.', { retryable: true, status: 502 });
+  }
+  let malformed = false;
+  const functionCalls = contentBlocks.filter((b) => b.type === 'tool_use').map((b) => {
+    const name = typeof b.name === 'string' ? b.name.trim() : '';
+    const validInput = b.input === undefined || (b.input !== null && typeof b.input === 'object' && !Array.isArray(b.input));
+    if (!name || !validInput) malformed = true;
+    return { name, args: validInput ? (b.input ?? {}) : {}, id: b.id };
+  });
   const text = contentBlocks.filter((b) => b.type === 'text').map((b) => b.text).join('').trim();
+  if (!text && !functionCalls.length) {
+    throw new AgentError('MODEL_EMPTY', 'Anthropic returned an empty answer.', { retryable: true, status: 502 });
+  }
   const parts = [];
   if (text) parts.push({ text });
   for (const fc of functionCalls) parts.push({ functionCall: fc });
@@ -248,7 +267,7 @@ export async function generateAnthropic({
     text: functionCalls.length ? '' : text,
     functionCalls,
     finishReason: data?.stop_reason || 'end_turn',
-    malformed: false,
+    malformed,
     usage: data?.usage ?? null,
     provider: 'anthropic',
     model,
