@@ -85,6 +85,8 @@
   const STATE_TXT = {
     standby: "STANDBY",
     listening: "LISTENING",
+    understanding: "UNDERSTANDING",
+    planning: "PLANNING",
     thinking: "PROCESSING",
     speaking: "SPEAKING",
     approval: "AWAITING APPROVAL",
@@ -98,6 +100,8 @@
   const STATE_HINT = {
     standby: "TAP TO TALK",
     listening: "TAP TO STOP",
+    understanding: "INTERPRETING REQUEST…",
+    planning: "BUILDING ACTION PLAN…",
     thinking: "WORKING…",
     speaking: "TAP TO INTERRUPT",
     approval: "REVIEW APPROVAL",
@@ -109,28 +113,30 @@
     cancelled: "TAP TO TALK"
   };
   const STATE_COLORS = {
-    standby:    { pri: [255, 59, 70],  sec: [79, 134, 255],  act: 0.28, spd: 0.35 },
-    listening:  { pri: [56, 189, 248], sec: [255, 59, 70],   act: 0.88, spd: 0.95 },
-    thinking:   { pri: [79, 134, 255], sec: [255, 59, 70],   act: 0.72, spd: 1.35 },
-    speaking:   { pri: [255, 59, 70],  sec: [56, 189, 248],  act: 0.96, spd: 1.10 },
-    approval:   { pri: [245, 158, 11], sec: [255, 59, 70],   act: 0.82, spd: 0.60 },
-    executing:  { pri: [79, 134, 255], sec: [56, 189, 248],  act: 0.92, spd: 1.55 },
-    success:    { pri: [34, 197, 94],  sec: [79, 134, 255],  act: 0.80, spd: 0.70 },
-    failed:     { pri: [255, 59, 70],  sec: [201, 32, 44],   act: 0.78, spd: 0.25 },
-    blocked:    { pri: [255, 59, 70],  sec: [245, 158, 11],  act: 0.66, spd: 0.20 },
-    unverified: { pri: [245, 158, 11], sec: [79, 134, 255],  act: 0.56, spd: 0.45 },
-    cancelled:  { pri: [148, 163, 184], sec: [79, 134, 255], act: 0.30, spd: 0.18 }
+    standby:       { pri: [255, 59, 70],  sec: [79, 134, 255],  act: 0.28, spd: 0.35 },
+    listening:     { pri: [56, 189, 248], sec: [255, 59, 70],   act: 0.88, spd: 0.95 },
+    understanding: { pri: [56, 189, 248], sec: [79, 134, 255],  act: 0.70, spd: 1.15 },
+    planning:      { pri: [79, 134, 255], sec: [245, 158, 11],  act: 0.78, spd: 1.40 },
+    thinking:      { pri: [79, 134, 255], sec: [255, 59, 70],   act: 0.72, spd: 1.35 },
+    speaking:      { pri: [255, 59, 70],  sec: [56, 189, 248],  act: 0.96, spd: 1.10 },
+    approval:      { pri: [245, 158, 11], sec: [255, 59, 70],   act: 0.82, spd: 0.60 },
+    executing:     { pri: [79, 134, 255], sec: [56, 189, 248],  act: 0.92, spd: 1.55 },
+    success:       { pri: [34, 197, 94],  sec: [79, 134, 255],  act: 0.80, spd: 0.70 },
+    failed:        { pri: [255, 59, 70],  sec: [201, 32, 44],   act: 0.78, spd: 0.25 },
+    blocked:       { pri: [255, 59, 70],  sec: [245, 158, 11],  act: 0.66, spd: 0.20 },
+    unverified:    { pri: [245, 158, 11], sec: [79, 134, 255],  act: 0.56, spd: 0.45 },
+    cancelled:     { pri: [148, 163, 184], sec: [79, 134, 255], act: 0.30, spd: 0.18 }
   };
 
   let successUntil = 0;
   let lastAssistantState = window.evAssistantState || "idle";
   addEventListener("ev:assistant-state", (e) => {
     const next = e.detail;
-    if (next === "idle" && (lastAssistantState === "executing" || lastAssistantState === "solving")) {
+    if (next === "idle" && (lastAssistantState === "executing" || lastAssistantState === "solving" || lastAssistantState === "planning" || lastAssistantState === "understanding")) {
       const taskStatus = ($("#ev-floating-task-status")?.textContent || "").toLowerCase();
       if (taskStatus === "succeeded" || taskStatus === "completed") successUntil = performance.now() + 1800;
     }
-    if (next === "success") successUntil = performance.now() + 1800;
+    if (next === "success" || next === "completed") successUntil = performance.now() + 1800;
     lastAssistantState = next;
   });
 
@@ -140,6 +146,8 @@
     if (v.listening) return "listening";
     if (window.evAssistantState === "approval") return "approval";
     if (window.evAssistantState === "executing") return "executing";
+    if (window.evAssistantState === "planning") return "planning";
+    if (window.evAssistantState === "understanding") return "understanding";
     if (window.evAssistantState === "failed") return "failed";
     if (window.evAssistantState === "blocked") return "blocked";
     if (window.evAssistantState === "unverified") return "unverified";
@@ -318,7 +326,7 @@
       x.strokeStyle = rgba(curSec, 0.95);
       x.lineWidth = 4;
       x.beginPath(); x.arc(cx, cy, tickR + 14, -Math.PI / 2, -Math.PI / 2 + TAU * realPct); x.stroke();
-    } else if (st === "executing" || st === "thinking") {
+    } else if (st === "executing" || st === "thinking" || st === "planning" || st === "understanding") {
       x.strokeStyle = rgba(curPri, 0.85);
       x.lineWidth = 3.5;
       const start = t * 2.2 - Math.PI / 2;

@@ -11,6 +11,10 @@ import android.os.*;
 import android.provider.ContactsContract;
 import android.provider.Settings;
 import android.speech.tts.TextToSpeech;
+import android.speech.tts.UtteranceProgressListener;
+import android.media.AudioAttributes;
+import android.media.AudioFocusRequest;
+import android.media.AudioManager;
 import android.webkit.*;
 import android.graphics.Color;
 import android.graphics.Typeface;
@@ -25,14 +29,18 @@ import android.widget.Toast;
 import androidx.core.content.ContextCompat;
 import org.json.JSONArray;
 import org.json.JSONObject;
+import java.io.IOException;
+import java.io.InputStream;
 import java.util.*;
 
-/** Thin, secure WebView shell with crash diagnostics, direct clean-accent TTS, and explicit Android bridges. */
+/** Thin, secure WebView shell with crash diagnostics, direct clean-accent TTS, optional bundled dev assets, and explicit Android bridges. */
 public final class MainActivity extends Activity {
     private static final int AUDIO_REQUEST=41, WAKE_REQUEST=42, FILE_REQUEST=43, CONTACT_REQUEST=44;
-    private static final String CRASH_PREFS="ev_crash_log", KEY_LAST_CRASH="last_crash";
+    private static final String CRASH_PREFS="ev_crash_log", KEY_LAST_CRASH="last_crash", BUNDLED_ASSET_DIR="ev-frontend";
     private WebView webView; private View loadStatus; private TextView loadMessage; private Button loadRetry; private AdvancedIntelligenceBridge advancedBridge; private DeviceControlClient deviceControlClient; private PermissionRequest pendingPermissionRequest; private ValueCallback<Uri[]> fileCallback;
-    private TextToSpeech appTts; private boolean appTtsReady; private String pendingAppSpeech;
+    private TextToSpeech appTts; private boolean appTtsReady; private boolean appTtsSpeaking; private String pendingAppSpeech; private volatile String finalAppUtteranceId;
+    private AudioManager appAudioManager; private AudioFocusRequest appFocusRequest; private boolean appHasAudioFocus;
+    private final AudioManager.OnAudioFocusChangeListener appFocusListener=focusChange->{if(focusChange==AudioManager.AUDIOFOCUS_LOSS||focusChange==AudioManager.AUDIOFOCUS_LOSS_TRANSIENT)stopAppTts();};
     private final Handler deviceHeartbeatHandler=new Handler(Looper.getMainLooper());
     private long lastDeviceStatusAt;
     private final Runnable deviceHeartbeat=new Runnable(){@Override public void run(){if(deviceControlClient==null)return;deviceControlClient.pollCommand();long now=SystemClock.elapsedRealtime();if(now-lastDeviceStatusAt>=60_000L){lastDeviceStatusAt=now;deviceControlClient.refreshStatus();}deviceHeartbeatHandler.postDelayed(this,1_500L);}};
@@ -84,42 +92,115 @@ public final class MainActivity extends Activity {
         try{getSharedPreferences(CRASH_PREFS,MODE_PRIVATE).edit().remove(KEY_LAST_CRASH).apply();}
         catch(RuntimeException ignored){}
     }
+    private void emitAppVoiceState(String state,boolean speaking,String detail){
+        try{
+            JSONObject payload=new JSONObject();
+            payload.put("state",state);
+            payload.put("language",VoiceClarity.getLanguage(this));
+            payload.put("listening",false);
+            payload.put("speaking",speaking);
+            payload.put("source","app_tts");
+            payload.put("hasAudioFocus",appHasAudioFocus);
+            if(detail!=null&&!detail.isEmpty())payload.put("detail",detail);
+            if(!WakeWordService.isRunning())EVAccessibilityService.updateVoiceOverlayState(state);
+            dispatch("ev-native-voice-state",payload.toString());
+        }catch(Exception ignored){}
+    }
+    private void requestAppAudioFocus(){
+        try{
+            if(appAudioManager==null)appAudioManager=(AudioManager)getSystemService(AUDIO_SERVICE);
+            if(appAudioManager==null||appHasAudioFocus)return;
+            AudioAttributes attrs=new AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_ASSISTANT).setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build();
+            appFocusRequest=new AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK).setAudioAttributes(attrs).setOnAudioFocusChangeListener(appFocusListener).build();
+            appHasAudioFocus=appAudioManager.requestAudioFocus(appFocusRequest)==AudioManager.AUDIOFOCUS_REQUEST_GRANTED;
+        }catch(RuntimeException ignored){}
+    }
+    private void abandonAppAudioFocus(){
+        try{
+            if(appAudioManager!=null&&appFocusRequest!=null&&appHasAudioFocus){
+                appAudioManager.abandonAudioFocusRequest(appFocusRequest);
+                appHasAudioFocus=false;
+            }
+        }catch(RuntimeException ignored){}
+    }
     private void initAppTts(){
         try{
             appTts=new TextToSpeech(getApplicationContext(),status->{
                 appTtsReady=(status==TextToSpeech.SUCCESS);
                 if(appTtsReady){
-                    VoiceClarity.applyVoiceSettings(MainActivity.this,appTts,VoiceClarity.getLanguage(MainActivity.this),pendingAppSpeech);
+                    appTts.setOnUtteranceProgressListener(new UtteranceProgressListener(){
+                        @Override public void onStart(String utteranceId){
+                            deviceHeartbeatHandler.post(()->{appTtsSpeaking=true;emitAppVoiceState("speaking",true,"");});
+                        }
+                        @Override public void onDone(String utteranceId){
+                            deviceHeartbeatHandler.post(()->onAppUtteranceFinished(utteranceId,false));
+                        }
+                        @Override public void onError(String utteranceId){
+                            deviceHeartbeatHandler.post(()->onAppUtteranceFinished(utteranceId,true));
+                        }
+                    });
+                    int langRes=VoiceClarity.applyVoiceSettingsChecked(MainActivity.this,appTts,VoiceClarity.getLanguage(MainActivity.this),pendingAppSpeech);
+                    if(langRes==TextToSpeech.LANG_MISSING_DATA||langRes==TextToSpeech.LANG_NOT_SUPPORTED){
+                        emitAppVoiceState("tts_lang_missing",false,VoiceClarity.getLanguage(MainActivity.this));
+                    }
                     if(pendingAppSpeech!=null){
                         String next=pendingAppSpeech;pendingAppSpeech=null;
                         speakWithAppTts(next);
                     }
+                }else{
+                    pendingAppSpeech=null;
+                    emitAppVoiceState("tts_error",false,"Android Text-to-Speech failed to initialize.");
                 }
             });
-        }catch(RuntimeException ignored){appTts=null;appTtsReady=false;}
+        }catch(RuntimeException ignored){
+            appTts=null;appTtsReady=false;pendingAppSpeech=null;
+            emitAppVoiceState("tts_error",false,"Android Text-to-Speech is unavailable on this device.");
+        }
+    }
+    private void onAppUtteranceFinished(String utteranceId,boolean isError){
+        if(!isError&&finalAppUtteranceId!=null&&!finalAppUtteranceId.equals(utteranceId))return;
+        finalAppUtteranceId=null;
+        appTtsSpeaking=false;
+        abandonAppAudioFocus();
+        emitAppVoiceState(isError?"tts_error":"idle",false,isError?"Speech synthesis failed.":"");
     }
     private void speakWithAppTts(String rawText){
         String cleaned=VoiceClarity.cleanForSpeech(rawText);
         if(cleaned.isEmpty())return;
-        if(appTts==null){initAppTts();pendingAppSpeech=cleaned;return;}
+        if(appTts==null){pendingAppSpeech=cleaned;initAppTts();return;}
         if(!appTtsReady){pendingAppSpeech=cleaned;return;}
         try{
-            VoiceClarity.applyVoiceSettings(this,appTts,VoiceClarity.getLanguage(this),cleaned);
-            String[] chunks=cleaned.split("(?<=[.!?।])\\s+");
-            long ts=SystemClock.elapsedRealtime();
-            int idx=0;
-            for(String raw:chunks){
-                String chunk=raw.trim();
-                if(chunk.isEmpty())continue;
-                int mode=(idx==0)?TextToSpeech.QUEUE_FLUSH:TextToSpeech.QUEUE_ADD;
-                appTts.speak(chunk,mode,null,"ev-app-"+ts+"-"+idx);
-                idx++;
+            int langRes=VoiceClarity.applyVoiceSettingsChecked(this,appTts,VoiceClarity.getLanguage(this),cleaned);
+            if(langRes==TextToSpeech.LANG_MISSING_DATA||langRes==TextToSpeech.LANG_NOT_SUPPORTED){
+                String missingLang=VoiceClarity.containsTelugu(cleaned)?"te-IN":VoiceClarity.getLanguage(this);
+                emitAppVoiceState("tts_lang_missing",false,missingLang);
             }
-        }catch(RuntimeException ignored){}
+            String[] chunks=cleaned.split("(?<=[.!?।])\\s+");
+            ArrayList<String> nonEmpty=new ArrayList<>();
+            for(String raw:chunks){String chunk=raw.trim();if(!chunk.isEmpty())nonEmpty.add(chunk);}
+            if(nonEmpty.isEmpty())return;
+            requestAppAudioFocus();
+            String batch="ev-app-"+SystemClock.elapsedRealtime()+"-";
+            finalAppUtteranceId=batch+(nonEmpty.size()-1);
+            appTtsSpeaking=true;
+            for(int i=0;i<nonEmpty.size();i++){
+                int mode=(i==0)?TextToSpeech.QUEUE_FLUSH:TextToSpeech.QUEUE_ADD;
+                appTts.speak(nonEmpty.get(i),mode,null,batch+i);
+                if(i<nonEmpty.size()-1)appTts.playSilentUtterance(140L,TextToSpeech.QUEUE_ADD,batch+"p"+i);
+            }
+        }catch(RuntimeException ignored){
+            finalAppUtteranceId=null;appTtsSpeaking=false;abandonAppAudioFocus();
+            emitAppVoiceState("tts_error",false,"Could not play speech output.");
+        }
     }
     private void stopAppTts(){
         pendingAppSpeech=null;
+        finalAppUtteranceId=null;
+        boolean wasSpeaking=appTtsSpeaking;
+        appTtsSpeaking=false;
         if(appTts!=null){try{appTts.stop();}catch(RuntimeException ignored){}}
+        abandonAppAudioFocus();
+        if(wasSpeaking)emitAppVoiceState("idle",false,"");
     }
     private boolean safeStartForegroundService(Intent intent,String failureMessage){
         try{
@@ -162,6 +243,12 @@ public final class MainActivity extends Activity {
         webView.addJavascriptInterface(new NativeBridge(),"EVNative");
         webView.addJavascriptInterface(advancedBridge,"EVAdvanced");
         webView.setWebViewClient(new WebViewClient(){
+            @Override public WebResourceResponse shouldInterceptRequest(WebView v,WebResourceRequest r){
+                if(!BuildConfig.EV_USE_BUNDLED_FRONTEND||r==null||r.getUrl()==null||!"GET".equalsIgnoreCase(r.getMethod()))return super.shouldInterceptRequest(v,r);
+                Uri u=r.getUrl();
+                if(!isTrustedPage(u))return super.shouldInterceptRequest(v,r);
+                return serveBundledAsset(u);
+            }
             @Override public boolean shouldOverrideUrlLoading(WebView v,WebResourceRequest r){if(r==null||r.getUrl()==null)return true;if(!r.isForMainFrame()&&!isTrustedPage(r.getUrl()))return true;return openExternalIfNeeded(r.getUrl());}
             @Override public boolean shouldOverrideUrlLoading(WebView v,String u){return u==null||openExternalIfNeeded(Uri.parse(u));}
             @Override public void onPageStarted(WebView v,String url,android.graphics.Bitmap icon){
@@ -226,6 +313,46 @@ public final class MainActivity extends Activity {
     @Override protected void onResume(){super.onResume();deviceHeartbeatHandler.removeCallbacks(deviceHeartbeat);lastDeviceStatusAt=SystemClock.elapsedRealtime();if(deviceControlClient!=null)deviceControlClient.refreshStatus();deviceHeartbeatHandler.post(deviceHeartbeat);if(EVOverlay.takeTalkRequest()){if(hasRecordAudioPermission())safeStartForegroundService(new Intent(this,WakeWordService.class).setAction(WakeWordService.ACTION_PUSH_TO_TALK),"Tap Talk inside EV to start voice listening.");else requestWakePermissions();}if(EVOverlay.takeScreenAssistRequest()){dispatch("ev-native-screen-assist","{\"action\":\"inspect_screen\"}");}}
     @Override protected void onPause(){deviceHeartbeatHandler.removeCallbacks(deviceHeartbeat);super.onPause();}
     private boolean openExternalIfNeeded(Uri u){if(u==null)return true;if(isTrustedPage(u))return false;String scheme=u.getScheme();if("https".equalsIgnoreCase(scheme)||"whatsapp".equalsIgnoreCase(scheme)||"mailto".equalsIgnoreCase(scheme)||"tel".equalsIgnoreCase(scheme)){try{startActivity(new Intent(Intent.ACTION_VIEW,u));}catch(Exception e){Toast.makeText(this,"No app can open this link",Toast.LENGTH_SHORT).show();}return true;}Toast.makeText(this,"EV blocked an insecure or unsupported link.",Toast.LENGTH_SHORT).show();return true;}
+    private WebResourceResponse serveBundledAsset(Uri page){
+        try{
+            Uri trusted=Uri.parse(BuildConfig.EV_START_URL);
+            String root=trusted.getPath();
+            if(root==null||root.isEmpty())root="/";
+            if(!root.endsWith("/"))root+="/";
+            String rawPath=page.getPath();
+            if(rawPath==null||!rawPath.startsWith(root))return null;
+            String rel=rawPath.substring(root.length());
+            if(rel.isEmpty()||rel.endsWith("/"))rel+="index.html";
+            if(rel.startsWith("/")||rel.contains("..")||rel.contains("\\")||rel.indexOf('\0')>=0)return null;
+            InputStream stream=getAssets().open(BUNDLED_ASSET_DIR+"/"+rel);
+            String mime=mimeTypeForAsset(rel);
+            String encoding=mime.startsWith("text/")||mime.equals("application/javascript")||mime.equals("application/json")||mime.equals("image/svg+xml")?"UTF-8":null;
+            HashMap<String,String> headers=new HashMap<>();
+            headers.put("Cache-Control","no-store");
+            headers.put("X-EV-Frontend-Source","bundled");
+            return new WebResourceResponse(mime,encoding,200,"OK",headers,stream);
+        }catch(IOException ignored){
+            return null;
+        }catch(RuntimeException ignored){
+            return null;
+        }
+    }
+    private String mimeTypeForAsset(String path){
+        String lower=path.toLowerCase(Locale.ROOT);
+        if(lower.endsWith(".html")||lower.endsWith(".htm"))return "text/html";
+        if(lower.endsWith(".css"))return "text/css";
+        if(lower.endsWith(".js")||lower.endsWith(".mjs"))return "application/javascript";
+        if(lower.endsWith(".json")||lower.endsWith(".webmanifest"))return "application/json";
+        if(lower.endsWith(".svg"))return "image/svg+xml";
+        if(lower.endsWith(".png"))return "image/png";
+        if(lower.endsWith(".jpg")||lower.endsWith(".jpeg"))return "image/jpeg";
+        if(lower.endsWith(".webp"))return "image/webp";
+        if(lower.endsWith(".ico"))return "image/x-icon";
+        if(lower.endsWith(".woff2"))return "font/woff2";
+        if(lower.endsWith(".woff"))return "font/woff";
+        if(lower.endsWith(".ttf"))return "font/ttf";
+        return "application/octet-stream";
+    }
     private boolean isTrustedOrigin(Uri o){try{Uri trusted=Uri.parse(BuildConfig.EV_START_URL);return o!=null&&o.getUserInfo()==null&&"https".equalsIgnoreCase(o.getScheme())&&"https".equalsIgnoreCase(trusted.getScheme())&&o.getHost()!=null&&o.getHost().equalsIgnoreCase(trusted.getHost())&&effectivePort(o)==effectivePort(trusted);}catch(RuntimeException ignored){return false;}}
     private boolean isTrustedPage(Uri page){try{if(!isTrustedOrigin(page))return false;Uri trusted=Uri.parse(BuildConfig.EV_START_URL);String root=trusted.getPath();if(root==null||root.isEmpty())root="/";if(!root.endsWith("/"))root+="/";return page.getPath()!=null&&page.getPath().startsWith(root);}catch(RuntimeException ignored){return false;}}
     private boolean isTrustedCurrentPage(){try{return webView!=null&&webView.getUrl()!=null&&isTrustedPage(Uri.parse(webView.getUrl()));}catch(RuntimeException ignored){return false;}}
@@ -328,5 +455,5 @@ public final class MainActivity extends Activity {
     @Override protected void onActivityResult(int req,int result,Intent data){super.onActivityResult(req,result,data);if(req==AdvancedIntelligenceBridge.SCREEN_CAPTURE_REQUEST){boolean ok=(result==RESULT_OK&&data!=null);if(ok){Intent svc=new Intent(this,ScreenCaptureService.class).setAction(ScreenCaptureService.ACTION_START).putExtra(ScreenCaptureService.EXTRA_RESULT_CODE,result).putExtra(ScreenCaptureService.EXTRA_RESULT_DATA,data);ok=safeStartForegroundService(svc,"Could not start screen capture service.");}if(advancedBridge!=null)advancedBridge.screenResult(ok);return;}if(req==1203){boolean chosen=(result==RESULT_OK&&data!=null&&data.getData()!=null);if(chosen)emitSelectedFilePreview(data.getData());if(advancedBridge!=null)advancedBridge.fileResult(chosen);return;}if(req==CONTACT_REQUEST){if(result==RESULT_OK&&data!=null&&data.getData()!=null)confirmContactForDialer(data.getData());else dispatch("ev-contact-call-status","Contact selection cancelled. No call was started.");return;}if(req==FILE_REQUEST&&fileCallback!=null){Uri[] r=WebChromeClient.FileChooserParams.parseResult(result,data);fileCallback.onReceiveValue(r);fileCallback=null;}}
     @Override public void onRequestPermissionsResult(int c,String[] p,int[] r){super.onRequestPermissionsResult(c,p,r);if(c==AUDIO_REQUEST&&pendingPermissionRequest!=null){if(hasRecordAudioPermission()&&isTrustedOrigin(pendingPermissionRequest.getOrigin())&&isTrustedCurrentPage())pendingPermissionRequest.grant(new String[]{PermissionRequest.RESOURCE_AUDIO_CAPTURE});else pendingPermissionRequest.deny();pendingPermissionRequest=null;}else if(c==WAKE_REQUEST&&hasRecordAudioPermission()&&hasNotificationPermission())startWakeService();else if(c==WAKE_REQUEST&&webView!=null)dispatch("ev-native-permission-denied","{\"permission\":\"wake_word\"}");}
     @Override public void onBackPressed(){if(webView!=null&&webView.canGoBack())webView.goBack();else super.onBackPressed();}
-    @Override protected void onDestroy(){deviceHeartbeatHandler.removeCallbacksAndMessages(null);if(appTts!=null){try{appTts.stop();appTts.shutdown();}catch(RuntimeException ignored){}appTts=null;}if(deviceControlClient!=null)deviceControlClient.close();if(fileCallback!=null)fileCallback.onReceiveValue(null);if(webView!=null){webView.removeJavascriptInterface("EVNative");webView.removeJavascriptInterface("EVAdvanced");webView.destroy();}super.onDestroy();}
+    @Override protected void onDestroy(){deviceHeartbeatHandler.removeCallbacksAndMessages(null);if(appTts!=null){try{appTts.stop();appTts.shutdown();}catch(RuntimeException ignored){}appTts=null;}abandonAppAudioFocus();if(deviceControlClient!=null)deviceControlClient.close();if(fileCallback!=null)fileCallback.onReceiveValue(null);if(webView!=null){webView.removeJavascriptInterface("EVNative");webView.removeJavascriptInterface("EVAdvanced");webView.destroy();}super.onDestroy();}
 }

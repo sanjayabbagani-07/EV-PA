@@ -61,6 +61,38 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
+      - name: Build bundled-frontend debug APK
+        run: |
+          gradle --no-daemon -p android :app:assembleDebug -PEV_USE_BUNDLED_FRONTEND=true
+          cp android/app/build/outputs/apk/debug/app-debug.apk android/app/build/outputs/apk/debug/app-debug-bundled.apk
+
+      - name: Verify bundled debug APK assets, alignment, signature schemes, and package ID
+        run: |
+          set -euo pipefail
+          APK=android/app/build/outputs/apk/debug/app-debug-bundled.apk
+          BT="$ANDROID_HOME/build-tools/35.0.0"
+          test -f "$APK"
+          unzip -l "$APK" | grep -q "assets/ev-frontend/index.html"
+          unzip -l "$APK" | grep -q "assets/ev-frontend/script.js"
+          unzip -l "$APK" | grep -q "assets/ev-frontend/ev-theme.js"
+          "$BT/zipalign" -c -v 4 "$APK" | tail -n 3
+          VERIFY="$("$BT/apksigner" verify --verbose --print-certs "$APK")"
+          echo "$VERIFY" | grep -q "Verified using v2 scheme (APK Signature Scheme v2): true"
+          echo "$VERIFY" | grep -q "Verified using v3 scheme (APK Signature Scheme v3): true"
+          "$BT/apksigner" verify --verbose --min-sdk-version 21 "$APK" | grep -q "Verified using v1 scheme (JAR signing): true"
+          BADGING="$("$BT/aapt2" dump badging "$APK")"
+          echo "$BADGING" | grep -E "^(package:|application-label:|uses-permission:)"
+          echo "$BADGING" | grep -q "name='com.evassistant.mobile'"
+          echo "BUNDLED_APK_VERIFIED_OK"
+
+      - name: Upload bundled-frontend debug APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: ev-android-debug-bundled
+          path: android/app/build/outputs/apk/debug/app-debug-bundled.apk
+          if-no-files-found: error
+          retention-days: 7
+
   backend-and-desktop:
     name: Backend, config and desktop tests
     runs-on: ubuntu-latest

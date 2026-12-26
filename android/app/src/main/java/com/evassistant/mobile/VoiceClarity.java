@@ -123,9 +123,28 @@ final class VoiceClarity {
         return s;
     }
 
+    private static volatile int lastLanguageStatus = TextToSpeech.LANG_AVAILABLE;
+
+    /** Returns the language availability status from the most recent applyVoiceSettings call. */
+    static int getLastLanguageStatus() {
+        return lastLanguageStatus;
+    }
+
     /** Applies the best matching clean voice, speech rate, and pitch safely. */
     static void applyVoiceSettings(Context context, TextToSpeech tts, String languageTag, String sampleText) {
-        if (tts == null) return;
+        applyVoiceSettingsChecked(context, tts, languageTag, sampleText);
+    }
+
+    /**
+     * Applies voice settings and returns the language availability result for the requested locale
+     * (TextToSpeech.LANG_AVAILABLE / LANG_COUNTRY_AVAILABLE / LANG_MISSING_DATA / LANG_NOT_SUPPORTED).
+     */
+    static int applyVoiceSettingsChecked(Context context, TextToSpeech tts, String languageTag, String sampleText) {
+        if (tts == null) {
+            lastLanguageStatus = TextToSpeech.LANG_MISSING_DATA;
+            return lastLanguageStatus;
+        }
+        int requestedStatus = TextToSpeech.LANG_AVAILABLE;
         try {
             Locale preferred = containsTelugu(sampleText)
                     ? new Locale("te", "IN")
@@ -133,19 +152,25 @@ final class VoiceClarity {
             String savedVoice = getVoiceName(context);
             Voice chosen = selectBestVoice(tts, preferred, containsTelugu(sampleText) ? "" : savedVoice);
             if (chosen != null) {
-                tts.setVoice(chosen);
+                int voiceRes = tts.setVoice(chosen);
+                requestedStatus = voiceRes == TextToSpeech.ERROR ? TextToSpeech.LANG_MISSING_DATA : TextToSpeech.LANG_AVAILABLE;
             } else {
-                int res = tts.setLanguage(preferred);
-                if (res == TextToSpeech.LANG_MISSING_DATA || res == TextToSpeech.LANG_NOT_SUPPORTED) {
-                    res = tts.setLanguage(new Locale("en", "IN"));
-                    if (res == TextToSpeech.LANG_MISSING_DATA || res == TextToSpeech.LANG_NOT_SUPPORTED) {
+                requestedStatus = tts.setLanguage(preferred);
+                if (requestedStatus == TextToSpeech.LANG_MISSING_DATA || requestedStatus == TextToSpeech.LANG_NOT_SUPPORTED) {
+                    int fallbackRes = tts.setLanguage(new Locale("en", "IN"));
+                    if (fallbackRes == TextToSpeech.LANG_MISSING_DATA || fallbackRes == TextToSpeech.LANG_NOT_SUPPORTED) {
                         tts.setLanguage(Locale.US);
                     }
                 }
             }
             tts.setSpeechRate(getRate(context));
             tts.setPitch(getPitch(context));
-        } catch (RuntimeException ignored) { }
+        } catch (RuntimeException ignored) {
+            lastLanguageStatus = TextToSpeech.LANG_NOT_SUPPORTED;
+            return lastLanguageStatus;
+        }
+        lastLanguageStatus = requestedStatus;
+        return requestedStatus;
     }
 
     static Voice selectBestVoice(TextToSpeech tts, Locale preferred, String savedVoiceName) {

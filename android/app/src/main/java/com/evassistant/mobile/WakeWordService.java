@@ -168,6 +168,9 @@ public final class WakeWordService extends Service {
                     pendingSpeech = null;
                     speak(next);
                 }
+            } else {
+                pendingSpeech = null;
+                emitVoiceState("tts_error");
             }
         });
         if (!SpeechRecognizer.isRecognitionAvailable(this)) {
@@ -246,6 +249,10 @@ public final class WakeWordService extends Service {
     private void applyTtsLanguage(String sampleText) {
         if (!ttsReady || tts == null) return;
         VoiceClarity.applyVoiceSettings(this, tts, languageTag, sampleText);
+        int res = VoiceClarity.getLastLanguageStatus();
+        if (res == TextToSpeech.LANG_MISSING_DATA || res == TextToSpeech.LANG_NOT_SUPPORTED) {
+            emitVoiceState("tts_lang_missing");
+        }
     }
 
     private Intent speechIntent() {

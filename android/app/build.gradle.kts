@@ -102,6 +102,29 @@ tasks.configureEach {
     ) {
         dependsOn(validateReleaseSigning)
     }
+    if (name == "preBuild") {
+        dependsOn("syncEvBundledFrontend")
+    }
+}
+
+val evUseBundledFrontendRaw = providers.gradleProperty("EV_USE_BUNDLED_FRONTEND")
+    .orElse(providers.environmentVariable("EV_USE_BUNDLED_FRONTEND"))
+    .orElse("false")
+    .get()
+    .trim()
+    .lowercase()
+if (evUseBundledFrontendRaw !in setOf("true", "false")) {
+    throw GradleException("EV_USE_BUNDLED_FRONTEND must be either 'true' or 'false'.")
+}
+val evUseBundledFrontend = evUseBundledFrontendRaw == "true"
+val evGeneratedFrontendAssetsDir = layout.buildDirectory.dir("generated/evFrontendAssets")
+
+val syncEvBundledFrontend by tasks.registering(Sync::class) {
+    onlyIf { evUseBundledFrontend }
+    from(rootProject.file("../frontend")) {
+        exclude(".*", "**/.*", "**/*.map", "**/*.bak", "**/*.tmp")
+    }
+    into(evGeneratedFrontendAssetsDir.map { it.dir("ev-frontend") })
 }
 
 android {
@@ -116,6 +139,11 @@ android {
         versionName = "0.6.2"
         buildConfigField("String", "EV_START_URL", "\"${evStartUrl.replace("\\", "\\\\").replace("\"", "\\\"")}\"")
         buildConfigField("String", "EV_BACKEND_URL", "\"${evBackendUrl.replace("\\", "\\\\").replace("\"", "\\\"")}\"")
+        buildConfigField("boolean", "EV_USE_BUNDLED_FRONTEND", evUseBundledFrontend.toString())
+    }
+
+    if (evUseBundledFrontend) {
+        sourceSets.getByName("main").assets.srcDir(evGeneratedFrontendAssetsDir)
     }
 
     signingConfigs {

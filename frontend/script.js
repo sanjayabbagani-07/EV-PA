@@ -352,8 +352,11 @@ document.addEventListener("DOMContentLoaded", () => {
         } else {
             window.evTaskProgress = null;
         }
+        const phase = task.progress?.phase || "";
         if (task.status === "awaiting_approval") window.evAssistantState = "approval";
-        else if (task.progress?.phase === "running_tool" || outcome === "running") window.evAssistantState = "executing";
+        else if (phase === "running_tool" || phase === "resuming" || phase === "verifying" || outcome === "running") window.evAssistantState = "executing";
+        else if (task.canonicalStatus === "planning" || phase === "planned") window.evAssistantState = "planning";
+        else if (phase === "queued" || phase === "thinking") window.evAssistantState = "understanding";
         else if (outcome === "failed" || outcome === "timed_out" || outcome === "expired") window.evAssistantState = "failed";
         else if (outcome === "blocked") window.evAssistantState = "blocked";
         else if (outcome === "unverified") window.evAssistantState = "unverified";
@@ -429,6 +432,14 @@ document.addEventListener("DOMContentLoaded", () => {
 
     async function runMainAgentTask(text) {
         if (!androidOwnerToken) throw new Error("Sign in with the EV owner passphrase in Settings before running agent tasks.");
+        const speakTaskResult = Boolean(voiceConversationActive || pendingNativeVoiceCommand);
+        let ackTimer = null;
+        if (speakTaskResult) {
+            ackTimer = window.setTimeout(() => {
+                ackTimer = null;
+                speak(/[\u0C00-\u0C7F]/.test(text) ? "చూస్తున్నాను." : "On it.");
+            }, 450);
+        }
         messageInput.disabled = true;
         sendButton.disabled = true;
         const card = document.createElement("div");
@@ -478,7 +489,7 @@ document.addEventListener("DOMContentLoaded", () => {
                     profile: { name: prefs.name || "", language: prefs.language || "auto", style: prefs.style || "short" },
                     context: {
                         timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
-                        voice: voiceConversationActive || pendingNativeVoiceCommand,
+                        voice: speakTaskResult,
                         ...(lastNativeVoiceAttribution ? { voiceAttribution: lastNativeVoiceAttribution } : {}),
                         fastRoute: true
                     }
@@ -523,14 +534,21 @@ document.addEventListener("DOMContentLoaded", () => {
                 const latest = await androidAgentRequest(`/tasks/${encodeURIComponent(taskId)}`, { token: androidOwnerToken });
                 task = latest.task;
             }
+            if (ackTimer !== null) { window.clearTimeout(ackTimer); ackTimer = null; }
             const reply = task.status === "completed"
                 ? task.result?.text || "EV completed the task."
                 : task.result?.text || task.error?.message || `EV task ${task.status}.`;
             showMessage("EV", reply, "ai");
+            if (speakTaskResult && !ttsAutoRead?.checked && !voiceConversationActive) {
+                speak(reply);
+            }
         } catch (error) {
+            if (ackTimer !== null) { window.clearTimeout(ackTimer); ackTimer = null; }
             status.textContent = error.message || "EV could not complete this task.";
             showMessage("SYSTEM", status.textContent, "ai");
+            if (speakTaskResult) speak(status.textContent);
         } finally {
+            if (ackTimer !== null) { window.clearTimeout(ackTimer); ackTimer = null; }
             messageInput.disabled = false;
             sendButton.disabled = false;
             if (!voiceConversationActive) messageInput.focus();
@@ -1429,11 +1447,18 @@ async function askGemini(interaction = null) {
         }
         if (/\b(?:remember|save (?:this|that)|keep in mind)\b/i.test(commandText)) {
             if (!androidOwnerToken) {
+                pendingNativeVoiceCommand = false;
+                lastNativeVoiceAttribution = null;
                 showMessage("EV", "Sign in with the EV owner passphrase in Settings before saving personal memory.", "ai");
                 finishVoiceTurn();
                 return;
             }
-            await runMainAgentTask(userText);
+            try {
+                await runMainAgentTask(userText);
+            } finally {
+                pendingNativeVoiceCommand = false;
+                lastNativeVoiceAttribution = null;
+            }
             finishVoiceTurn();
             return;
         }
@@ -1641,15 +1666,17 @@ async function startNewConversation() {
     }
 }
     
-    function setVoiceModeStatus(message, active = voiceConversationActive) {
-        const voiceState = {
-            active: Boolean(active),
-            listening: Boolean(active && isListening && !voiceTurnPending),
-            processing: Boolean(active && voiceTurnPending),
-            status: String(message || "")
-        };
-        window.evVoiceState = voiceState;
-        window.dispatchEvent(new CustomEvent("ev:voice-state", { detail: voiceState }));
+    function setVoiceModeStatus(message, active = voiceConversationActive, updateState = true) {
+        if (updateState) {
+            const voiceState = {
+                active: Boolean(active),
+                listening: Boolean(active && isListening && !voiceTurnPending),
+                processing: Boolean(active && voiceTurnPending),
+                status: String(message || "")
+            };
+            window.evVoiceState = voiceState;
+            window.dispatchEvent(new CustomEvent("ev:voice-state", { detail: voiceState }));
+        }
         if (active) window.ensureEVEffects?.();
         if (voiceModeStatus) {
             voiceModeStatus.textContent = message;
@@ -2748,28 +2775,45 @@ async function startNewConversation() {
         let stateObj;
         try { stateObj = typeof event.detail === "string" ? JSON.parse(event.detail) : event.detail; } catch (_) { return; }
         if (!stateObj) return;
-        const nativeActive = stateObj.state !== "stopped" && stateObj.state !== "permission_revoked" && stateObj.state !== "recognizer_unavailable";
-        const nativeVoiceState = {
-            active: nativeActive,
-            listening: Boolean(stateObj.listening),
-            processing: stateObj.state === "command_captured",
-            speaking: Boolean(stateObj.speaking),
-            rmsDb: typeof stateObj.rmsDb === "number" ? stateObj.rmsDb : -60,
-            status: stateObj.state || ""
-        };
-        window.evVoiceState = nativeVoiceState;
-        window.dispatchEvent(new CustomEvent("ev:voice-state", { detail: nativeVoiceState }));
+        const isAppTts = stateObj.source === "app_tts";
+        const prev = window.evVoiceState || {};
+        if (isAppTts) {
+            const nextVoiceState = {
+                ...prev,
+                speaking: Boolean(stateObj.speaking),
+                status: stateObj.state || ""
+            };
+            window.evVoiceState = nextVoiceState;
+            window.dispatchEvent(new CustomEvent("ev:voice-state", { detail: nextVoiceState }));
+        } else {
+            const nativeActive = stateObj.state !== "stopped" && stateObj.state !== "permission_revoked" && stateObj.state !== "recognizer_unavailable";
+            const nativeVoiceState = {
+                active: nativeActive,
+                listening: Boolean(stateObj.listening),
+                processing: stateObj.state === "command_captured",
+                speaking: Boolean(stateObj.speaking),
+                rmsDb: typeof stateObj.rmsDb === "number" ? stateObj.rmsDb : -60,
+                status: stateObj.state || ""
+            };
+            window.evVoiceState = nativeVoiceState;
+            window.dispatchEvent(new CustomEvent("ev:voice-state", { detail: nativeVoiceState }));
+        }
         if (!voiceModeStatus) return;
         if (stateObj.state === "permission_revoked") {
-            setVoiceModeStatus("Microphone permission was revoked. Grant microphone access in Android Settings to use voice.", true);
+            setVoiceModeStatus("Microphone permission was revoked. Grant microphone access in Android Settings to use voice.", false, false);
         } else if (stateObj.state === "recognizer_unavailable") {
-            setVoiceModeStatus("Speech recognition is unavailable on this device. Install or enable Google speech services, or type your command.", true);
+            setVoiceModeStatus("Speech recognition is unavailable on this device. Install or enable Google speech services, or type your command.", false, false);
         } else if (stateObj.state === "wake_error") {
-            setVoiceModeStatus("Wake-word listening hit a temporary error; retrying automatically. Tap the mic to speak directly.", true);
+            setVoiceModeStatus("Wake-word listening hit a temporary error; retrying automatically. Tap the mic to speak directly.", false, false);
+        } else if (stateObj.state === "tts_error") {
+            setVoiceModeStatus(stateObj.detail || "Speech output failed. Check your Android Text-to-Speech engine in Settings.", false, false);
+        } else if (stateObj.state === "tts_lang_missing") {
+            const missing = stateObj.detail || stateObj.language || "requested language";
+            setVoiceModeStatus(`Voice pack for ${missing} is not installed on this phone; EV fell back to available English voice.`, false, false);
         } else if (stateObj.state === "listening_command") {
-            setVoiceModeStatus(`Listening for command (${stateObj.language || "en-IN"})…`, false);
+            setVoiceModeStatus(`Listening for command (${stateObj.language || "en-IN"})…`, true, false);
         } else if (stateObj.state === "speaking") {
-            setVoiceModeStatus("EV speaking… speak or tap Stop to interrupt.", false);
+            setVoiceModeStatus("EV speaking… speak or tap Stop to interrupt.", true, false);
         }
     });
     if (clearButton) clearButton.addEventListener("click", clearChat);

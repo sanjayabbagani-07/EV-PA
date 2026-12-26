@@ -143,20 +143,39 @@ final class EVOverlay {
         }
     }
 
-    /** Maps detailed WakeWordService states into truthful floating emblem badges and ring colors. */
+    /** Maps detailed WakeWordService, app TTS, and agent lifecycle states into truthful floating emblem badges and ring colors. */
     void setVoiceDetail(String rawState) {
         String s = rawState == null ? "" : rawState;
         speakingNow = "speaking".equals(s);
-        errorNow = "wake_error".equals(s) || "permission_revoked".equals(s) || "recognizer_unavailable".equals(s);
+        errorNow = "wake_error".equals(s) || "permission_revoked".equals(s) || "recognizer_unavailable".equals(s)
+                || "tts_error".equals(s) || "failed".equals(s);
         if ("listening_command".equals(s) || "listening_wake".equals(s)) {
             voiceState = State.LISTENING;
             stateBadge = "listening_command".equals(s) ? "LISTENING" : "READY";
-        } else if ("command_captured".equals(s)) {
+        } else if ("command_captured".equals(s) || "understanding".equals(s)) {
             voiceState = State.THINKING;
-            stateBadge = "PROCESSING";
+            stateBadge = "understanding".equals(s) ? "UNDERSTANDING" : "PROCESSING";
+        } else if ("planning".equals(s)) {
+            voiceState = State.THINKING;
+            stateBadge = "PLANNING";
         } else if (speakingNow) {
             voiceState = State.EXECUTING;
             stateBadge = "SPEAKING";
+        } else if ("completed".equals(s) || "success".equals(s)) {
+            voiceState = State.IDLE;
+            stateBadge = "COMPLETE";
+        } else if ("cancelled".equals(s)) {
+            voiceState = State.IDLE;
+            stateBadge = "CANCELLED";
+        } else if ("failed".equals(s)) {
+            voiceState = State.IDLE;
+            stateBadge = "FAILED";
+        } else if ("tts_error".equals(s)) {
+            voiceState = State.IDLE;
+            stateBadge = "TTS ERROR";
+        } else if ("tts_lang_missing".equals(s)) {
+            voiceState = State.IDLE;
+            stateBadge = "VOICE PACK";
         } else if ("permission_revoked".equals(s)) {
             voiceState = State.IDLE;
             stateBadge = "MIC REVOKED";
@@ -296,7 +315,7 @@ final class EVOverlay {
             return;
         }
         boolean stopped = isStopped(service);
-        String badge = stopped ? "STOPPED" : approvalNow ? "APPROVAL" : errorNow ? stateBadge : stateBadge;
+        String badge = stopped ? "STOPPED" : approvalNow ? "APPROVAL" : stateBadge;
         int accent = stopped || errorNow ? RED : approvalNow ? AMBER : BLUE;
         LinearLayout root = column(accent);
         TextView header = text("EV · " + badge, 12, accent);
