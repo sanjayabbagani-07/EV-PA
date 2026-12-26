@@ -347,12 +347,18 @@ document.addEventListener("DOMContentLoaded", () => {
             floatingTaskCancel.disabled = terminal;
         }
         const outcome = task.canonicalStatus || task.status;
+        if (Array.isArray(task.stepPlan) && task.stepPlan.length > 0 && Array.isArray(task.receipts)) {
+            window.evTaskProgress = Math.max(0, Math.min(1, task.receipts.length / task.stepPlan.length));
+        } else {
+            window.evTaskProgress = null;
+        }
         if (task.status === "awaiting_approval") window.evAssistantState = "approval";
         else if (task.progress?.phase === "running_tool" || outcome === "running") window.evAssistantState = "executing";
         else if (outcome === "failed" || outcome === "timed_out" || outcome === "expired") window.evAssistantState = "failed";
         else if (outcome === "blocked") window.evAssistantState = "blocked";
         else if (outcome === "unverified") window.evAssistantState = "unverified";
         else if (outcome === "cancelled") window.evAssistantState = "cancelled";
+        else if (terminal && (outcome === "succeeded" || outcome === "completed")) window.evAssistantState = "success";
         else if (terminal) window.evAssistantState = "idle";
         else window.evAssistantState = "solving";
         window.dispatchEvent(new CustomEvent("ev:assistant-state", { detail: window.evAssistantState }));

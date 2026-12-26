@@ -114,6 +114,7 @@ final class VoiceClarity {
         s = INLINE_CODE.matcher(s).replaceAll("$1");
         s = RAW_URL.matcher(s).replaceAll(" link ");
         s = LIST_BULLET.matcher(s).replaceAll("");
+        s = s.replace("—", ", ").replace("–", ", ").replace("--", ", ").replace(";", ". ");
         s = MD_DECOR.matcher(s).replaceAll(" ");
         s = EMOJI_SYMBOLS.matcher(s).replaceAll(" ");
         s = EV_WORD.matcher(s).replaceAll("E V");

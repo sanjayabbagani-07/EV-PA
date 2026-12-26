@@ -460,6 +460,9 @@ public final class WakeWordService extends Service {
         for (int i = 0; i < nonEmpty.size(); i++) {
             int queueMode = i == 0 ? TextToSpeech.QUEUE_FLUSH : TextToSpeech.QUEUE_ADD;
             tts.speak(nonEmpty.get(i), queueMode, null, batch + i);
+            if (i < nonEmpty.size() - 1) {
+                tts.playSilentUtterance(140L, TextToSpeech.QUEUE_ADD, batch + "p" + i);
+            }
         }
     }
 
