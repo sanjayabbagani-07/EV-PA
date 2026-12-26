@@ -197,14 +197,14 @@ button { -webkit-tap-highlight-color: transparent; }
 }
 .composer-icon:hover, .composer-icon[aria-expanded="true"] {
   border-color: var(--line);
-  background: #202536;
-  color: #d2caff;
+  background: #141c31;
+  color: #b9ceff;
 }
 .send-button {
   width: 40px;
   height: 40px;
   flex: 0 0 40px;
-  border: 1px solid rgba(196, 188, 255, .45);
+  border: 1px solid rgba(255, 59, 70, .55);
   border-radius: 13px;
   background: linear-gradient(145deg, #ff3d4a, #e45862);
   color: #0e101b;
@@ -333,7 +333,7 @@ button:focus-visible, a:focus-visible, input:focus-visible, textarea:focus-visib
   border: 1px solid rgba(255,61,74,.20);
   border-radius: 9px;
   background: rgba(255,61,74,.07);
-  color: #c8beff;
+  color: #b9ceff;
   font-size: 10px;
   cursor: pointer;
 }
@@ -366,7 +366,7 @@ button:focus-visible, a:focus-visible, input:focus-visible, textarea:focus-visib
 }
 .voice-select:focus-visible { outline: 2px solid #ff3d4a; outline-offset: 2px; }
 .voice-mode-status { min-height: 14px; margin: 7px 0 0; color: #929bad; font-size: 10px; line-height: 1.4; text-align: center; }
-.voice-mode-status.is-active { color: #c7bcff; }
+.voice-mode-status.is-active { color: #9ebbff; }
 .voice-conversation-toggle[aria-pressed="true"], .voice-conversation-toggle.is-voice-active {
   border-color: rgba(255,128,151,.55);
   background: rgba(255,91,122,.13);

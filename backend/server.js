@@ -583,6 +583,7 @@ if (req.method === 'POST' && url.pathname === '/api/chat') {
 
   try {
     let runtime = null;
+    let chatMemoryUnavailable = false;
     const authorization = req.headers.authorization;
     if (authorization) {
       const { bearerFrom, verifyToken } = await import('./agent/auth.mjs');
@@ -595,8 +596,14 @@ if (req.method === 'POST' && url.pathname === '/api/chat') {
       } catch {
         return json(res,503,{ok:false,code:'STORAGE_UNAVAILABLE',message:'EV owner storage is temporarily unavailable. The conversation was not synced; try again shortly.'});
       }
-      const { safeMemoryTexts } = await import('./agent/redact.mjs');
-      body.memories = safeMemoryTexts(await runtime.store.listMemories(claims.sub));
+      try {
+        const { safeMemoryTexts } = await import('./agent/redact.mjs');
+        body.memories = safeMemoryTexts(await runtime.store.listMemories(claims.sub));
+      } catch {
+        chatMemoryUnavailable = true;
+        body.memories = [];
+        console.warn('[chat] personal memory unavailable; continuing without stored memories.');
+      }
     }
     let reply;
 
@@ -606,7 +613,7 @@ try {
   console.error('[AI provider] Groq failed; trying Gemini fallback.');
   reply = await generateGeminiReply(body);
 }
-    return json(res, 200, { ok: true, reply });
+    return json(res, 200, { ok: true, reply, ...(chatMemoryUnavailable ? { memoryUnavailable: true } : {}) });
   } catch (error) {
     return json(res, error.statusCode || 502, {
       ok: false,

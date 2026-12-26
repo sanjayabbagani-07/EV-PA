@@ -119,15 +119,7 @@ public final class EVAccessibilityService extends AccessibilityService {
         if (service == null) return;
         service.commandHandler.post(() -> {
             if (service.overlay == null) return;
-            if ("listening_command".equals(voiceState) || "listening_wake".equals(voiceState)) {
-                service.overlay.setVoiceState(EVOverlay.State.LISTENING);
-            } else if ("command_captured".equals(voiceState)) {
-                service.overlay.setVoiceState(EVOverlay.State.THINKING);
-            } else if ("speaking".equals(voiceState)) {
-                service.overlay.setVoiceState(EVOverlay.State.EXECUTING);
-            } else {
-                service.overlay.setVoiceState(EVOverlay.State.IDLE);
-            }
+            service.overlay.setVoiceDetail(voiceState);
         });
     }
 

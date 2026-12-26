@@ -88,9 +88,11 @@ public final class WakeWordService extends Service {
     private boolean listening;
     private boolean speaking;
     private boolean stopping;
+    private boolean permissionRevoked;
     private boolean ttsReady;
     private boolean enrollingVoice;
     private boolean sessionPushToTalk;
+    private long ttsStartedAtMs;
     private long ttsEndedAtMs;
     private String pendingSpeech;
     private volatile String finalUtteranceId;
@@ -123,6 +125,7 @@ public final class WakeWordService extends Service {
         languageTag = VoiceClarity.getLanguage(this);
         createChannel();
         if (!hasRecordAudioPermission()) {
+            permissionRevoked = true;
             emitVoiceState("permission_revoked");
             stopping = true;
             stopSelf();
@@ -135,6 +138,7 @@ public final class WakeWordService extends Service {
                 startForeground(NOTIFICATION_ID, notification());
             }
         } catch (SecurityException error) {
+            permissionRevoked = true;
             emitVoiceState("permission_revoked");
             stopping = true;
             stopSelf();
@@ -180,12 +184,24 @@ public final class WakeWordService extends Service {
                 listening = false;
                 cancelPendingPartialWake();
                 if (error == SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS || !hasRecordAudioPermission()) {
+                    permissionRevoked = true;
                     emitVoiceState("permission_revoked");
                     stopping = true;
                     stopSelf();
                     return;
                 }
+                // Normal silence in continuous wake listening should restart promptly without backoff.
+                if (error == SpeechRecognizer.ERROR_NO_MATCH || error == SpeechRecognizer.ERROR_SPEECH_TIMEOUT) {
+                    consecutiveErrors = 0;
+                    scheduleRestart(RESTART_DELAY_MS);
+                    return;
+                }
                 consecutiveErrors = Math.min(consecutiveErrors + 1, 5);
+                if (consecutiveErrors >= 2 || error == SpeechRecognizer.ERROR_AUDIO
+                        || error == SpeechRecognizer.ERROR_CLIENT || error == SpeechRecognizer.ERROR_SERVER
+                        || error == SpeechRecognizer.ERROR_NETWORK || error == SpeechRecognizer.ERROR_TOO_MANY_REQUESTS) {
+                    emitVoiceState("wake_error");
+                }
                 long delay = Math.min(MAX_RETRY_DELAY_MS, RETRY_DELAY_MS * (1L << Math.min(consecutiveErrors - 1, 4)));
                 scheduleRestart(delay);
             }
@@ -195,7 +211,8 @@ public final class WakeWordService extends Service {
                 emitVoiceState(mode == Mode.COMMAND ? "listening_command" : "listening_wake");
             }
             @Override public void onBeginningOfSpeech() {
-                if (speaking) cancelSpeech(); // Barge-in: stop TTS immediately when user starts speaking.
+                // Barge-in: stop TTS immediately when user starts speaking, while avoiding initial TTS self-echo.
+                if (speaking && !isWithinEchoGraceWindow()) cancelSpeech();
             }
             @Override public void onBufferReceived(byte[] b) { }
             @Override public void onEvent(int t, Bundle b) { }
@@ -253,6 +270,7 @@ public final class WakeWordService extends Service {
     private void startRecognition() {
         if (stopping || enrollingVoice || recognizer == null || listening) return;
         if (!hasRecordAudioPermission()) {
+            permissionRevoked = true;
             emitVoiceState("permission_revoked");
             stopping = true;
             stopSelf();
@@ -281,6 +299,10 @@ public final class WakeWordService extends Service {
         }
         ArrayList<String> list = b == null ? null : b.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION);
         return list == null || list.isEmpty() || list.get(0) == null ? "" : list.get(0).trim();
+    }
+
+    private boolean isWithinEchoGraceWindow() {
+        return speaking && ttsStartedAtMs > 0 && SystemClock.elapsedRealtime() - ttsStartedAtMs < 350L;
     }
 
     private boolean isWithinEchoSuppressionWindow() {
@@ -433,10 +455,14 @@ public final class WakeWordService extends Service {
         if (nonEmpty.isEmpty()) return;
         String batch = "ev-wake-" + SystemClock.elapsedRealtime() + "-";
         finalUtteranceId = batch + (nonEmpty.size() - 1);
+        ttsStartedAtMs = SystemClock.elapsedRealtime();
         speaking = true;
         for (int i = 0; i < nonEmpty.size(); i++) {
             int queueMode = i == 0 ? TextToSpeech.QUEUE_FLUSH : TextToSpeech.QUEUE_ADD;
             tts.speak(nonEmpty.get(i), queueMode, null, batch + i);
+            if (i < nonEmpty.size() - 1) {
+                tts.playSilentUtterance(140L, TextToSpeech.QUEUE_ADD, batch + "p" + i);
+            }
         }
     }
 
@@ -554,6 +580,7 @@ public final class WakeWordService extends Service {
             return START_STICKY;
         }
         if (!hasRecordAudioPermission()) {
+            permissionRevoked = true;
             emitVoiceState("permission_revoked");
             stopping = true;
             stopSelf();
@@ -598,18 +625,21 @@ public final class WakeWordService extends Service {
         }
         if (ACTION_PUSH_TO_TALK.equals(action)) {
             String nextLang = intent.getStringExtra(EXTRA_LANGUAGE);
-            if ("te-IN".equals(nextLang) || "en-IN".equals(nextLang) || "en-US".equals(nextLang) || "hi-IN".equals(nextLang)) {
+            if (VoiceClarity.isSupportedLanguage(nextLang)) {
                 languageTag = nextLang;
+                VoiceClarity.setLanguage(this, nextLang);
                 applyTtsLanguage();
             }
             cancelSpeech();
+            if (recognizer == null) {
+                emitVoiceState("recognizer_unavailable");
+                return START_STICKY;
+            }
             sessionPushToTalk = true;
             mode = Mode.COMMAND;
             lastWakeAtMs = SystemClock.elapsedRealtime();
             listening = false;
-            if (recognizer != null) {
-                try { recognizer.cancel(); } catch (Exception ignored) { }
-            }
+            try { recognizer.cancel(); } catch (Exception ignored) { }
             scheduleRestart(50L);
             return START_STICKY;
         }
@@ -650,7 +680,7 @@ public final class WakeWordService extends Service {
         abandonAudioFocus();
         if (recognizer != null) { try { recognizer.cancel(); } catch (Exception ignored) { } recognizer.destroy(); }
         if (tts != null) { tts.stop(); tts.shutdown(); }
-        emitVoiceState("stopped");
+        if (!permissionRevoked) emitVoiceState("stopped");
         super.onDestroy();
     }
 

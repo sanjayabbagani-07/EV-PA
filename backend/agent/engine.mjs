@@ -205,41 +205,70 @@ export class AgentEngine {
       if (existing) return existing;
     }
 
-    const memorySettings = typeof this.store.getMemorySettings === 'function'
-      ? await this.store.getMemorySettings(userId)
-      : { enabled: true };
-    const rawMemories = memorySettings.enabled === false ? [] : await this.store.listMemories(userId);
+    let memoryStatus = { available: true, enabled: true, degraded: false };
+    let rawMemories = [];
+    try {
+      const memorySettings = typeof this.store.getMemorySettings === 'function'
+        ? await this.store.getMemorySettings(userId)
+        : { enabled: true };
+      memoryStatus.enabled = memorySettings?.enabled !== false;
+      rawMemories = memoryStatus.enabled ? await this.store.listMemories(userId) : [];
+    } catch (error) {
+      memoryStatus = {
+        available: false,
+        enabled: false,
+        degraded: true,
+        reason: 'Persistent memory is temporarily unavailable; continuing without stored memories.',
+      };
+      this.logger.warn?.('[agent] memory unavailable during startTask:', redact(String(error?.code || error?.message || 'unavailable')).slice(0, 120));
+    }
     const rankedMemories = rankMemories(rawMemories, clean, { now: this.now(), limit: 20 });
     if (rankedMemories.length && typeof this.store.touchMemories === 'function') {
-      await this.store.touchMemories(userId, rankedMemories.map((m) => m.id), this.now());
+      try {
+        await this.store.touchMemories(userId, rankedMemories.map((m) => m.id), this.now());
+      } catch {
+        // Non-fatal: ranking still succeeded; do not block the task if usage metadata write fails.
+      }
     }
     const memories = rankedMemories.map((m) => `[${m.category || m.type || 'fact'}] ${m.text}`);
     let recentTasks = [];
     if (typeof this.store.listTasks === 'function') {
-      const prior = await this.store.listTasks(userId, 4);
-      recentTasks = prior.map((pt) => ({
-        id: pt.id,
-        text: pt.text,
-        status: pt.status,
-        canonicalStatus: pt.canonicalStatus || pt.status,
-        taskState: pt.taskState || normalizeTaskState(pt.status, pt.canonicalStatus, pt.receipts),
-        tools: [...new Set((pt.executions || []).map((e) => e.tool))],
-      }));
+      try {
+        const prior = await this.store.listTasks(userId, 4);
+        recentTasks = prior.map((pt) => ({
+          id: pt.id,
+          text: pt.text,
+          status: pt.status,
+          canonicalStatus: pt.canonicalStatus || pt.status,
+          taskState: pt.taskState || normalizeTaskState(pt.status, pt.canonicalStatus, pt.receipts),
+          tools: [...new Set((pt.executions || []).map((e) => e.tool))],
+        }));
+      } catch {
+        recentTasks = [];
+      }
     }
     const activePkg = String(context?.activePackage || (await getActiveDevicePackage(userId, this.store, this.now())) || '').trim();
     let appNotes = [];
     if (activePkg && typeof this.store.listAppNotes === 'function') {
-      const allNotes = await this.store.listAppNotes(userId);
-      const lowPkg = activePkg.toLowerCase();
-      appNotes = allNotes
-        .filter((entry) => entry?.app && (lowPkg.includes(String(entry.app).toLowerCase()) || String(entry.app).toLowerCase().includes(lowPkg)))
-        .flatMap((entry) => Array.isArray(entry.notes) ? entry.notes : []);
+      try {
+        const allNotes = await this.store.listAppNotes(userId);
+        const lowPkg = activePkg.toLowerCase();
+        appNotes = allNotes
+          .filter((entry) => entry?.app && (lowPkg.includes(String(entry.app).toLowerCase()) || String(entry.app).toLowerCase().includes(lowPkg)))
+          .flatMap((entry) => Array.isArray(entry.notes) ? entry.notes : []);
+      } catch {
+        appNotes = [];
+      }
     }
     let notifications = [];
     if (typeof this.store.getNotificationSettings === 'function' && typeof this.store.listNotifications === 'function') {
-      const nSettings = await this.store.getNotificationSettings(userId);
-      if (nSettings?.enabled && nSettings?.allowContextRead) {
-        notifications = await this.store.listNotifications(userId, 6);
+      try {
+        const nSettings = await this.store.getNotificationSettings(userId);
+        if (nSettings?.enabled && nSettings?.allowContextRead) {
+          notifications = await this.store.listNotifications(userId, 6);
+        }
+      } catch {
+        notifications = [];
       }
     }
     const systemInstruction = buildAgentSystemPrompt({
@@ -261,6 +290,7 @@ export class AgentEngine {
       checkpoint: { stepIndex: 0, phase: 'queued', operationId: null, remainingCount: 0, savedAt: t },
       receipts: [],
       clocks: { observationMs: 0, transportMs: 0, inferenceMs: 0, dispatchMs: 0, appResponseMs: 0, feedbackMs: 0, totalMs: 0 },
+      memoryStatus,
       memoriesUsed: rankedMemories.map((m) => ({ id: m.id, type: m.type || 'fact', reason: m.whyUsed })),
       providerMeta: null,
       fastRoute: null,
@@ -274,6 +304,9 @@ export class AgentEngine {
     };
     await this.store.createTask(task);
     this.#event(task, 'task', 'Task created');
+    if (memoryStatus.degraded) {
+      this.#event(task, 'memory', 'Persistent memory unavailable; continuing without stored memories');
+    }
     await this.store.saveTask(task);
     return task;
   }
@@ -435,7 +468,7 @@ export class AgentEngine {
           this.#fastFormatters.delete(task.id);
           const text = typeof formatter === 'function'
             ? formatter(task.receipts, st.lastToolResults)
-            : (task.receipts?.[0]?.summary || 'Done.');
+            : (task.receipts?.[0]?.summary || 'The action outcome could not be verified because no receipt was recorded.');
           return await this.#finish(task, 'completed', { result: { text, fastRoute: st.fastFormat } });
         }
         // Commit buffered observations as ONE user turn once every call of the model turn is answered.
@@ -631,6 +664,17 @@ export class AgentEngine {
       await this.store.saveTask(task);
       this.#event(task, 'tool', `Running ${call.name}`);
       const result = await this.registry.execute(call.name, call.args, tctx);
+      // If a side-effecting tool definitively failed BEFORE acting (e.g. stale snapshot or missing permission),
+      // release its dedup fingerprint so the agent can recover after re-observing or fixing the blocker.
+      const PRE_EFFECT_FAILURE_CODES = new Set([
+        'STALE_SNAPSHOT', 'STALE_TARGET', 'STALE_ELEMENT_REF', 'ACCESSIBILITY_REQUIRED',
+        'ANDROID_DEVICE_OFFLINE', 'TOOL_UNAVAILABLE', 'INVALID_ARGUMENTS', 'POLICY_DENIED',
+        'SENSITIVE_TARGET', 'SENSITIVE_SCREEN_BLOCKED', 'APP_NOT_FOUND', 'APP_UNAVAILABLE', 'APP_AMBIGUOUS',
+        'SCREEN_CAPTURE_DISABLED', 'USER_STOPPED', 'USER_DECLINED', 'BUSY',
+      ]);
+      if (fingerprint && !result.ok && PRE_EFFECT_FAILURE_CODES.has(result.error?.code)) {
+        st.actionFingerprints = st.actionFingerprints.filter((fp) => fp !== fingerprint);
+      }
       const execElapsed = Math.max(0, this.now() - startedAt);
       task.clocks ??= { observationMs: 0, transportMs: 0, inferenceMs: 0, dispatchMs: 0, appResponseMs: 0, feedbackMs: 0, totalMs: 0 };
       if (call.name === 'android.get_visible_state' || call.name === 'android.capture_screen') {

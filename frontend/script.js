@@ -346,8 +346,19 @@ document.addEventListener("DOMContentLoaded", () => {
             floatingTaskCancel.hidden = terminal;
             floatingTaskCancel.disabled = terminal;
         }
+        const outcome = task.canonicalStatus || task.status;
+        if (Array.isArray(task.stepPlan) && task.stepPlan.length > 0 && Array.isArray(task.receipts)) {
+            window.evTaskProgress = Math.max(0, Math.min(1, task.receipts.length / task.stepPlan.length));
+        } else {
+            window.evTaskProgress = null;
+        }
         if (task.status === "awaiting_approval") window.evAssistantState = "approval";
-        else if (task.progress?.phase === "running_tool" || task.canonicalStatus === "running") window.evAssistantState = "executing";
+        else if (task.progress?.phase === "running_tool" || outcome === "running") window.evAssistantState = "executing";
+        else if (outcome === "failed" || outcome === "timed_out" || outcome === "expired") window.evAssistantState = "failed";
+        else if (outcome === "blocked") window.evAssistantState = "blocked";
+        else if (outcome === "unverified") window.evAssistantState = "unverified";
+        else if (outcome === "cancelled") window.evAssistantState = "cancelled";
+        else if (terminal && (outcome === "succeeded" || outcome === "completed")) window.evAssistantState = "success";
         else if (terminal) window.evAssistantState = "idle";
         else window.evAssistantState = "solving";
         window.dispatchEvent(new CustomEvent("ev:assistant-state", { detail: window.evAssistantState }));
@@ -383,7 +394,7 @@ document.addEventListener("DOMContentLoaded", () => {
                 events.appendChild(line);
             }
         }
-        if (cancel) cancel.hidden = ["completed", "failed", "cancelled", "timed_out"].includes(task.status);
+        if (cancel) cancel.hidden = ["completed", "failed", "cancelled", "timed_out", "unverified", "blocked", "partial", "expired"].includes(task.canonicalStatus || task.status);
         if (approval) {
             approval.replaceChildren();
             if (task.status === "awaiting_approval" && task.pendingApproval) {
@@ -2737,7 +2748,7 @@ async function startNewConversation() {
         let stateObj;
         try { stateObj = typeof event.detail === "string" ? JSON.parse(event.detail) : event.detail; } catch (_) { return; }
         if (!stateObj) return;
-        const nativeActive = stateObj.state !== "stopped" && stateObj.state !== "permission_revoked";
+        const nativeActive = stateObj.state !== "stopped" && stateObj.state !== "permission_revoked" && stateObj.state !== "recognizer_unavailable";
         const nativeVoiceState = {
             active: nativeActive,
             listening: Boolean(stateObj.listening),
@@ -2751,6 +2762,10 @@ async function startNewConversation() {
         if (!voiceModeStatus) return;
         if (stateObj.state === "permission_revoked") {
             setVoiceModeStatus("Microphone permission was revoked. Grant microphone access in Android Settings to use voice.", true);
+        } else if (stateObj.state === "recognizer_unavailable") {
+            setVoiceModeStatus("Speech recognition is unavailable on this device. Install or enable Google speech services, or type your command.", true);
+        } else if (stateObj.state === "wake_error") {
+            setVoiceModeStatus("Wake-word listening hit a temporary error; retrying automatically. Tap the mic to speak directly.", true);
         } else if (stateObj.state === "listening_command") {
             setVoiceModeStatus(`Listening for command (${stateObj.language || "en-IN"})…`, false);
         } else if (stateObj.state === "speaking") {

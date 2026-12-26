@@ -295,7 +295,7 @@ export function createAgentApi({ engine, store, registry, adapters, mcpManager =
       };
       return ok({
         model: {
-          configured: Boolean(env.GEMINI_API_KEY || env.OPENAI_API_KEY || env.GROQ_API_KEY || env.ANTHROPIC_API_KEY),
+          configured: Boolean(env.GEMINI_API_KEY || env.OPENAI_API_KEY || env.OPENROUTER_API_KEY || env.GROQ_API_KEY || env.DEEPSEEK_API_KEY || env.ANTHROPIC_API_KEY),
           name: String(env.GEMINI_MODEL || 'gemini-3.8-flash'),
           functionCalling: 'gemini-function-declarations',
           providers: describeConfiguredProviders(env),
@@ -479,45 +479,57 @@ export function createAgentApi({ engine, store, registry, adapters, mcpManager =
 
     if (a === 'memory') {
       if (seg.length === 1 && method === 'GET') {
-        const settings = typeof store.getMemorySettings === 'function' ? await store.getMemorySettings(userId) : { enabled: true };
-        const items = await store.listMemories(userId);
-        return ok({
-          memories: items.map(({ id, text, type, category, source, confidence, importance, createdAt, updatedAt, lastUsedAt, expiresAt, links, provenance, userApproved, correctedAt }) => ({
-            id, text,
-            ...(type ? { type } : {}),
-            ...(category ? { category } : {}),
-            ...(source ? { source } : {}),
-            ...(confidence != null ? { confidence } : {}),
-            ...(importance != null ? { importance } : {}),
-            createdAt,
-            ...(updatedAt ? { updatedAt } : {}),
-            ...(correctedAt ? { correctedAt } : {}),
-            ...(lastUsedAt ? { lastUsedAt } : {}),
-            ...(expiresAt ? { expiresAt } : {}),
-            ...(Array.isArray(links) && links.length ? { links } : {}),
-            ...(provenance ? { provenance } : {}),
-            ...(userApproved !== undefined ? { userApproved } : {}),
-          })),
-          settings,
-          persistence: { durable: store.durable === true, type: store.durable === true ? 'postgresql' : 'in_memory' },
-        });
+        try {
+          const settings = typeof store.getMemorySettings === 'function' ? await store.getMemorySettings(userId) : { enabled: true };
+          const items = await store.listMemories(userId);
+          return ok({
+            memories: items.map(({ id, text, type, category, source, confidence, importance, createdAt, updatedAt, lastUsedAt, expiresAt, links, provenance, userApproved, correctedAt }) => ({
+              id, text,
+              ...(type ? { type } : {}),
+              ...(category ? { category } : {}),
+              ...(source ? { source } : {}),
+              ...(confidence != null ? { confidence } : {}),
+              ...(importance != null ? { importance } : {}),
+              createdAt,
+              ...(updatedAt ? { updatedAt } : {}),
+              ...(correctedAt ? { correctedAt } : {}),
+              ...(lastUsedAt ? { lastUsedAt } : {}),
+              ...(expiresAt ? { expiresAt } : {}),
+              ...(Array.isArray(links) && links.length ? { links } : {}),
+              ...(provenance ? { provenance } : {}),
+              ...(userApproved !== undefined ? { userApproved } : {}),
+            })),
+            settings,
+            persistence: { durable: store.durable === true, type: store.durable === true ? 'postgresql' : 'in_memory' },
+          });
+        } catch {
+          return err(503, 'MEMORY_UNAVAILABLE', 'Persistent memory is temporarily unavailable.');
+        }
       }
       if (b === 'settings' && seg.length === 2 && method === 'POST') {
         if (!hasOnlyKeys(body, ['enabled']) || typeof body.enabled !== 'boolean') {
           return err(400, 'INVALID_REQUEST', 'Provide boolean "enabled".');
         }
-        const settings = await store.setMemorySettings(userId, { enabled: body.enabled });
-        return ok({ settings });
+        try {
+          const settings = await store.setMemorySettings(userId, { enabled: body.enabled });
+          return ok({ settings });
+        } catch {
+          return err(503, 'MEMORY_UNAVAILABLE', 'Persistent memory is temporarily unavailable.');
+        }
       }
       if (b === 'search' && seg.length === 2 && method === 'POST') {
         if (!hasOnlyKeys(body, ['query', 'limit']) || typeof body.query !== 'string') {
           return err(400, 'INVALID_REQUEST', 'Provide a search query string.');
         }
-        const settings = typeof store.getMemorySettings === 'function' ? await store.getMemorySettings(userId) : { enabled: true };
-        if (settings.enabled === false) return ok({ memories: [], settings });
-        const limit = Number.isInteger(body.limit) ? Math.min(30, Math.max(1, body.limit)) : 10;
-        const ranked = rankMemories(await store.listMemories(userId), body.query, { now: now(), limit });
-        return ok({ memories: ranked, settings });
+        try {
+          const settings = typeof store.getMemorySettings === 'function' ? await store.getMemorySettings(userId) : { enabled: true };
+          if (settings.enabled === false) return ok({ memories: [], settings });
+          const limit = Number.isInteger(body.limit) ? Math.min(30, Math.max(1, body.limit)) : 10;
+          const ranked = rankMemories(await store.listMemories(userId), body.query, { now: now(), limit });
+          return ok({ memories: ranked, settings });
+        } catch {
+          return err(503, 'MEMORY_UNAVAILABLE', 'Persistent memory is temporarily unavailable.');
+        }
       }
       if (b === 'delete' && seg.length === 2 && method === 'POST') {
         if (!hasOnlyKeys(body, ['id']) || typeof body.id !== 'string' || !body.id) return err(400, 'INVALID_REQUEST', 'Provide the memory id.');

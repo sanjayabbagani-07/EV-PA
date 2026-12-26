@@ -4,6 +4,7 @@ import android.accessibilityservice.AccessibilityService;
 import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
+import android.animation.ValueAnimator;
 import android.graphics.Color;
 import android.graphics.PixelFormat;
 import android.graphics.Rect;
@@ -15,6 +16,7 @@ import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewConfiguration;
 import android.view.WindowManager;
+import android.view.animation.DecelerateInterpolator;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.TextView;
@@ -25,7 +27,7 @@ import java.util.concurrent.TimeUnit;
 
 /**
  * Floating official EV emblem, drawn as an accessibility overlay (no extra overlay permission).
- * Tap opens EV. Long press stops or resumes phone control. Drag moves it; it snaps to a side edge.
+ * Tap opens EV. Long press stops or resumes phone control. Drag moves it; it snaps smoothly to a side edge.
  * Methods that touch the view must run on the main thread.
  */
 final class EVOverlay {
@@ -35,8 +37,8 @@ final class EVOverlay {
     private static final String KEY_STOPPED = "stopped";
     private static final String KEY_HIDDEN = "overlay_hidden";
     private static final int BLUE = Color.parseColor("#4F86FF");
-    private static final int TEAL = Color.parseColor("#00D4AA");
-    private static final int AMBER = Color.parseColor("#FFB020");
+    private static final int TEAL = Color.parseColor("#38BDF8");
+    private static final int AMBER = Color.parseColor("#F59E0B");
     private static final int RED = Color.parseColor("#FF3B46");
 
     private final AccessibilityService service;
@@ -45,6 +47,11 @@ final class EVOverlay {
     private ImageView emblem;
     private WindowManager.LayoutParams params;
     private boolean working;
+    private boolean speakingNow;
+    private boolean errorNow;
+    private boolean approvalNow;
+    private String stateBadge = "IDLE";
+    private ValueAnimator snapAnimator;
     private State voiceState = State.IDLE;
     private State state = State.IDLE;
     private View panel;
@@ -107,6 +114,7 @@ final class EVOverlay {
     }
 
     void remove() {
+        if (snapAnimator != null) { snapAnimator.cancel(); snapAnimator = null; }
         closePanel();
         hideStatus();
         if (emblem == null) return;
@@ -122,11 +130,46 @@ final class EVOverlay {
     void setState(State next) {
         state = next == null ? State.IDLE : next;
         working = state == State.EXECUTING;
+        stateBadge = state.name();
         render();
     }
 
     void setVoiceState(State next) {
         voiceState = next == null ? State.IDLE : next;
+        if (!working) {
+            state = voiceState;
+            stateBadge = state.name();
+            render();
+        }
+    }
+
+    /** Maps detailed WakeWordService states into truthful floating emblem badges and ring colors. */
+    void setVoiceDetail(String rawState) {
+        String s = rawState == null ? "" : rawState;
+        speakingNow = "speaking".equals(s);
+        errorNow = "wake_error".equals(s) || "permission_revoked".equals(s) || "recognizer_unavailable".equals(s);
+        if ("listening_command".equals(s) || "listening_wake".equals(s)) {
+            voiceState = State.LISTENING;
+            stateBadge = "listening_command".equals(s) ? "LISTENING" : "READY";
+        } else if ("command_captured".equals(s)) {
+            voiceState = State.THINKING;
+            stateBadge = "PROCESSING";
+        } else if (speakingNow) {
+            voiceState = State.EXECUTING;
+            stateBadge = "SPEAKING";
+        } else if ("permission_revoked".equals(s)) {
+            voiceState = State.IDLE;
+            stateBadge = "MIC REVOKED";
+        } else if ("recognizer_unavailable".equals(s)) {
+            voiceState = State.IDLE;
+            stateBadge = "NO VOICE SVC";
+        } else if ("wake_error".equals(s)) {
+            voiceState = State.IDLE;
+            stateBadge = "VOICE ERROR";
+        } else {
+            voiceState = State.IDLE;
+            stateBadge = "IDLE";
+        }
         if (!working) {
             state = voiceState;
             render();
@@ -141,6 +184,7 @@ final class EVOverlay {
     void setWorking(boolean value) {
         working = value;
         state = value ? State.EXECUTING : voiceState;
+        if (value) stateBadge = "EXECUTING";
         render();
     }
 
@@ -215,6 +259,8 @@ final class EVOverlay {
         final View[] card = {null};
         confirming = true;
         main.post(() -> {
+            approvalNow = true;
+            render();
             closePanel();
             LinearLayout root = column(RED);
             root.addView(text(question, 16, Color.WHITE));
@@ -235,7 +281,11 @@ final class EVOverlay {
             Thread.currentThread().interrupt();
         } finally {
             confirming = false;
-            main.post(() -> removeView(card[0]));
+            main.post(() -> {
+                approvalNow = false;
+                render();
+                removeView(card[0]);
+            });
         }
         return allowed[0] && !isStopped(service);
     }
@@ -245,12 +295,26 @@ final class EVOverlay {
             closePanel();
             return;
         }
-        LinearLayout root = column(BLUE);
+        boolean stopped = isStopped(service);
+        String badge = stopped ? "STOPPED" : approvalNow ? "APPROVAL" : errorNow ? stateBadge : stateBadge;
+        int accent = stopped || errorNow ? RED : approvalNow ? AMBER : BLUE;
+        LinearLayout root = column(accent);
+        TextView header = text("EV · " + badge, 12, accent);
+        header.setGravity(Gravity.CENTER);
+        root.addView(header);
         root.addView(button("Talk", BLUE, v -> {
             closePanel();
             talkRequested = true;
             openEv();
         }));
+        if (speakingNow) {
+            root.addView(button("Stop speaking", AMBER, v -> {
+                closePanel();
+                try {
+                    service.startService(new Intent(service, WakeWordService.class).setAction(WakeWordService.ACTION_CANCEL_SPEECH));
+                } catch (RuntimeException ignored) { }
+            }));
+        }
         root.addView(button("Inspect screen", TEAL, v -> {
             closePanel();
             screenAssistRequested = true;
@@ -260,7 +324,7 @@ final class EVOverlay {
             closePanel();
             openEv();
         }));
-        root.addView(button(isStopped(service) ? "Resume phone control" : "Stop phone control", RED, v -> {
+        root.addView(button(stopped ? "Resume phone control" : "Stop phone control", RED, v -> {
             closePanel();
             toggleStopped();
         }));
@@ -365,6 +429,22 @@ final class EVOverlay {
         updateLayout(emblem, params);
     }
 
+    private void animateSnapToX(View view, int targetX) {
+        if (view == null || params == null) return;
+        if (snapAnimator != null) snapAnimator.cancel();
+        int startX = params.x;
+        if (startX == targetX) return;
+        snapAnimator = ValueAnimator.ofInt(startX, targetX);
+        snapAnimator.setDuration(180L);
+        snapAnimator.setInterpolator(new DecelerateInterpolator());
+        snapAnimator.addUpdateListener(anim -> {
+            if (emblem == null || params == null) return;
+            params.x = (Integer) anim.getAnimatedValue();
+            updateLayout(emblem, params);
+        });
+        snapAnimator.start();
+    }
+
     private void render() {
         if (emblem == null) return;
         boolean stopped = isStopped(service);
@@ -372,12 +452,23 @@ final class EVOverlay {
         int strokeColor;
         int strokeDp;
         String desc;
-        switch (active) {
-            case STOPPED:
-                strokeColor = RED;
-                strokeDp = 2;
-                desc = "EV, phone control stopped. Tap to open EV. Long press to resume.";
-                break;
+        if (stopped) {
+            strokeColor = RED;
+            strokeDp = 2;
+            desc = "EV, phone control stopped. Tap for controls. Long press to resume.";
+        } else if (approvalNow) {
+            strokeColor = AMBER;
+            strokeDp = 4;
+            desc = "EV is awaiting your approval.";
+        } else if (errorNow) {
+            strokeColor = RED;
+            strokeDp = 3;
+            desc = "EV voice issue: " + stateBadge + ". Tap for controls.";
+        } else if (speakingNow) {
+            strokeColor = RED;
+            strokeDp = 4;
+            desc = "EV is speaking. Tap for controls or stop speaking.";
+        } else switch (active) {
             case LISTENING:
                 strokeColor = TEAL;
                 strokeDp = 4;
@@ -396,7 +487,7 @@ final class EVOverlay {
             default:
                 strokeColor = BLUE;
                 strokeDp = 2;
-                desc = "EV idle. Tap to open. Long press to stop phone control.";
+                desc = "EV idle. Tap for controls. Long press to stop phone control.";
                 break;
         }
         GradientDrawable circle = new GradientDrawable();
@@ -451,6 +542,7 @@ final class EVOverlay {
         @Override public boolean onTouch(View view, MotionEvent event) {
             switch (event.getActionMasked()) {
                 case MotionEvent.ACTION_DOWN:
+                    if (snapAnimator != null) { snapAnimator.cancel(); snapAnimator = null; }
                     downX = event.getRawX();
                     downY = event.getRawY();
                     startX = params.x;
@@ -483,8 +575,8 @@ final class EVOverlay {
                     view.removeCallbacks(longPress);
                     if (dragging) {
                         boolean right = params.x + view.getWidth() / 2 > screenWidth() / 2;
-                        params.x = right ? Math.max(0, screenWidth() - view.getWidth()) : 0;
-                        updateLayout(view, params);
+                        int targetX = right ? Math.max(0, screenWidth() - view.getWidth()) : 0;
+                        animateSnapToX(view, targetX);
                         prefs.edit().putBoolean("right", right).putInt("y", params.y).apply();
                     } else if (!longPressed) {
                         view.performClick();

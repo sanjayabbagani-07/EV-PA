@@ -1,7 +1,8 @@
-7/* EV theme: red/blue HUD look from EV.html, layered over the existing app. Loaded last. */
-:root{--bg:#05060f;--surface:rgba(12,10,26,.78);--surface-2:rgba(20,14,36,.86);--line:rgba(255,59,70,.30);
+/* EV theme: red/blue HUD look, layered over the existing app. Loaded last. */
+:root{--bg:#05060f;--surface:rgba(12,10,26,.82);--surface-2:rgba(20,14,36,.90);--line:rgba(255,59,70,.32);
 --text:#eef1ff;--muted:#9aa0c4;--accent:#ff3b46;--accent-2:#c9202c;--user:#0f1c3a;
---ev-red:#ff3b46;--ev-blue:#4f86ff;--ev-disp:'Orbitron','Segoe UI',system-ui,sans-serif;--ev-body:'Rajdhani','Segoe UI',system-ui,sans-serif}
+--ev-red:#ff3b46;--ev-blue:#4f86ff;--ev-cyan:#38bdf8;--ev-amber:#f59e0b;--ev-green:#22c55e;
+--ev-disp:'Orbitron','Segoe UI',system-ui,sans-serif;--ev-body:'Rajdhani','Segoe UI',system-ui,sans-serif}
 html{color-scheme:dark}
 html,body{background:#05060f!important}
 body{font-family:var(--ev-body)!important;font-weight:500;font-size:17px;letter-spacing:.01em;
@@ -78,40 +79,59 @@ input:focus,textarea:focus,select:focus{outline:none;border-color:var(--ev-red)!
 #save-preferences,#clear-data,.settings-actions button,main button:not([class]){border:1px solid var(--line)!important;border-radius:3px!important;background:rgba(255,59,70,.14)!important;color:#fff!important;font-family:var(--ev-disp);font-size:11px;letter-spacing:.1em;text-transform:uppercase;padding:11px 14px}
 #clear-data,#clear-data.quiet{background:rgba(255,59,70,.05)!important;color:var(--ev-red)!important}
 
-/* Persistent EV reactor: stays visible during conversations */
-
+/* Interactive 3D Holographic EV Sphere dock (clean vertical flow above welcome/chat — overrides legacy fixed rule) */
 #ev-reactor-dock {
-    position: sticky;
-    top: 0;
+    position: relative !important;
+    top: auto !important;
+    left: auto !important;
+    right: auto !important;
+    bottom: auto !important;
+    transform: none !important;
     z-index: 4;
     display: flex;
     flex-direction: column;
     align-items: center;
     justify-content: center;
     width: 100%;
-    padding: 8px 0 10px;
-    margin: 0 auto 12px;
-    background: linear-gradient(
-        180deg,
-        rgba(5, 6, 15, .98),
-        rgba(5, 6, 15, .88)
-    );
-    border-bottom: 1px solid rgba(79, 134, 255, .14);
-    backdrop-filter: blur(10px);
-    -webkit-backdrop-filter: blur(10px);
+    padding: 8px 0 4px;
+    margin: calc(var(--header-h, 72px) + 6px) auto 0 !important;
+    background: transparent !important;
+    pointer-events: none;
 }
 
 #ev-reactor-dock .welcome-orb {
-    width: min(62vw, 230px) !important;
-    height: min(62vw, 230px) !important;
+    position: relative;
+    width: min(46vw, 156px) !important;
+    height: min(46vw, 156px) !important;
+    aspect-ratio: 1 / 1;
     margin: 0 auto !important;
     border: 0 !important;
+    border-radius: 50% !important;
     background: none !important;
     box-shadow: none !important;
     animation: none !important;
     font-size: 0 !important;
     color: transparent !important;
     display: block !important;
+    overflow: visible;
+    cursor: pointer;
+    pointer-events: auto;
+    transition: transform .18s ease, filter .25s ease;
+    filter: drop-shadow(0 0 18px rgba(255, 59, 70, .28));
+}
+
+#ev-reactor-dock .welcome-orb:hover {
+    transform: scale(1.03);
+    filter: drop-shadow(0 0 24px rgba(79, 134, 255, .42));
+}
+
+#ev-reactor-dock .welcome-orb:active {
+    transform: scale(0.97);
+}
+
+#ev-reactor-dock .welcome-orb:focus-visible {
+    outline: 2px solid var(--ev-blue);
+    outline-offset: 4px;
 }
 
 #ev-reactor-dock .welcome-orb::before,
@@ -123,68 +143,81 @@ input:focus,textarea:focus,select:focus{outline:none;border-color:var(--ev-red)!
     width: 100%;
     height: 100%;
     display: block;
-}
-
-#ev-reactor-dock .ev-state {
-    margin: 0;
-    padding-left: .5em;
-    font-size: 10px;
-    letter-spacing: .4em;
-}
-
-@media (max-width: 520px) {
-    #ev-reactor-dock {
-        padding: 4px 0 8px;
-    }
-
-    #ev-reactor-dock .welcome-orb {
-        width: min(62vw, 210px) !important;
-        height: min(62vw, 210px) !important;
-    }
-}
-/* EV circular reactor: transparent dock, live animated core */
-#ev-reactor-dock {
-    background: transparent !important;
-    border: 0 !important;
-    backdrop-filter: none !important;
-    -webkit-backdrop-filter: none !important;
-    padding: 0 !important;
-    margin: 0 !important;
-}
-
-#ev-reactor-dock .welcome-orb {
-    width: min(42vw, 160px) !important;
-    height: min(42vw, 160px) !important;
-    aspect-ratio: 1 / 1;
-    border-radius: 50% !important;
-    overflow: hidden;
-    filter: drop-shadow(0 0 18px rgba(255, 59, 70, .28));
-}
-
-#ev-reactor-dock .welcome-orb canvas {
-    width: 100%;
-    height: 100%;
     border-radius: 50%;
 }
 
 #ev-reactor-dock .ev-state {
-    margin-top: 5px;
+    margin: 2px 0 0;
+    padding-left: .45em;
+    font: 700 10px/1.2 var(--ev-disp);
+    letter-spacing: .45em;
     text-align: center;
-    color: #dce5ff;
-    text-shadow: 0 0 10px rgba(79, 134, 255, .7);
+    text-transform: uppercase;
+    color: #e6ecff;
+    text-shadow: 0 0 10px rgba(79, 134, 255, .75);
 }
 
+#ev-reactor-dock .ev-orb-hint {
+    margin-top: 3px;
+    font: 600 9px/1 var(--ev-body);
+    letter-spacing: .24em;
+    text-transform: uppercase;
+    color: var(--muted);
+}
+
+body[data-state="listening"] #ev-reactor-dock .ev-state { color: #bae6fd; text-shadow: 0 0 12px rgba(56, 189, 248, .85); }
+body[data-state="approval"] #ev-reactor-dock .ev-state { color: #fde68a; text-shadow: 0 0 12px rgba(245, 158, 11, .85); }
+body[data-state="success"] #ev-reactor-dock .ev-state { color: #bbf7d0; text-shadow: 0 0 12px rgba(34, 197, 94, .85); }
+body[data-state="failed"] #ev-reactor-dock .ev-state,
+body[data-state="blocked"] #ev-reactor-dock .ev-state { color: #fecaca; text-shadow: 0 0 12px rgba(255, 59, 70, .9); }
+body[data-state="unverified"] #ev-reactor-dock .ev-state { color: #fde68a; text-shadow: 0 0 12px rgba(245, 158, 11, .75); }
+body[data-state="cancelled"] #ev-reactor-dock .ev-state { color: #cbd5e1; text-shadow: none; }
+
+/* Remove excessive 210px gap below sticky dock; keep clean breathing room */
 .assistant-main {
-    padding-top: 210px !important;
+    padding-top: 2px !important;
+}
+
+.welcome {
+    padding-top: 2px !important;
+    padding-bottom: 8px !important;
+}
+
+.welcome h2 {
+    margin-top: 4px !important;
+    margin-bottom: 6px !important;
+    line-height: 1.06 !important;
+    font-size: clamp(26px, 4.4vw, 40px) !important;
+}
+
+.welcome-copy {
+    margin-bottom: 10px !important;
+}
+
+.suggestions {
+    margin-top: 8px !important;
+}
+
+.side-sheet {
+    z-index: 50 !important;
+}
+.sheet-backdrop {
+    z-index: 45 !important;
 }
 
 @media (max-width: 520px) {
+    #ev-reactor-dock {
+        padding: 4px 0 4px;
+        margin-top: 68px !important;
+    }
+
     #ev-reactor-dock .welcome-orb {
-        width: min(42vw, 145px) !important;
-        height: min(42vw, 145px) !important;
+        width: min(44vw, 156px) !important;
+        height: min(44vw, 156px) !important;
     }
 
     .assistant-main {
-        padding-top: 190px !important;
+        padding-top: 2px !important;
     }
 }
+
