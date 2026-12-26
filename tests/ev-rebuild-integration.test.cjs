@@ -63,6 +63,7 @@ test('EV core states include understanding and planning across frontend, theme, 
   assert.match(themeJs, /planning:\s*"PLANNING"/);
   assert.match(themeCss, /body\[data-state="understanding"\]/);
   assert.match(themeCss, /body\[data-state="planning"\]/);
+  assert.match(themeCss, /#ev-reactor-dock\s*\{[\s\S]*?position:\s*fixed\s*!important;/);
   assert.match(overlay, /stateBadge = "PLANNING"/);
   assert.match(overlay, /"understanding"\.equals\(s\) \? "UNDERSTANDING"/);
   assert.match(overlay, /stateBadge = "COMPLETE"/);

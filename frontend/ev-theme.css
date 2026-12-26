@@ -79,23 +79,26 @@ input:focus,textarea:focus,select:focus{outline:none;border-color:var(--ev-red)!
 #save-preferences,#clear-data,.settings-actions button,main button:not([class]){border:1px solid var(--line)!important;border-radius:3px!important;background:rgba(255,59,70,.14)!important;color:#fff!important;font-family:var(--ev-disp);font-size:11px;letter-spacing:.1em;text-transform:uppercase;padding:11px 14px}
 #clear-data,#clear-data.quiet{background:rgba(255,59,70,.05)!important;color:var(--ev-red)!important}
 
-/* Interactive 3D Holographic EV Sphere dock (clean vertical flow above welcome/chat — overrides legacy fixed rule) */
+/* Interactive 3D Holographic EV Sphere dock (pinned on screen even while scrolling up/down) */
 #ev-reactor-dock {
-    position: relative !important;
-    top: auto !important;
-    left: auto !important;
+    position: fixed !important;
+    top: 72px !important;
+    left: 50% !important;
     right: auto !important;
     bottom: auto !important;
-    transform: none !important;
-    z-index: 4;
+    transform: translateX(-50%) !important;
+    z-index: 40 !important;
     display: flex;
     flex-direction: column;
     align-items: center;
     justify-content: center;
-    width: 100%;
-    padding: 8px 0 4px;
-    margin: calc(var(--header-h, 72px) + 6px) auto 0 !important;
-    background: transparent !important;
+    width: min(100%, 900px);
+    padding: 6px 0 8px;
+    margin: 0 !important;
+    background: linear-gradient(180deg, rgba(5, 6, 15, 0.94) 0%, rgba(5, 6, 15, 0.84) 76%, rgba(5, 6, 15, 0) 100%) !important;
+    backdrop-filter: blur(6px);
+    -webkit-backdrop-filter: blur(6px);
+    box-sizing: border-box;
     pointer-events: none;
 }
 
@@ -175,13 +178,14 @@ body[data-state="blocked"] #ev-reactor-dock .ev-state { color: #fecaca; text-sha
 body[data-state="unverified"] #ev-reactor-dock .ev-state { color: #fde68a; text-shadow: 0 0 12px rgba(245, 158, 11, .75); }
 body[data-state="cancelled"] #ev-reactor-dock .ev-state { color: #cbd5e1; text-shadow: none; }
 
-/* Remove excessive 210px gap below sticky dock; keep clean breathing room */
+/* Reserve exact clearance below fixed #ev-reactor-dock so content never overlaps at scrollTop=0 */
 .assistant-main {
-    padding-top: 2px !important;
+    padding-top: 204px !important;
+    scroll-padding-top: 204px;
 }
 
 .welcome {
-    padding-top: 2px !important;
+    padding-top: 6px !important;
     padding-bottom: 8px !important;
 }
 
@@ -209,17 +213,19 @@ body[data-state="cancelled"] #ev-reactor-dock .ev-state { color: #cbd5e1; text-s
 
 @media (max-width: 520px) {
     #ev-reactor-dock {
-        padding: 4px 0 4px;
-        margin-top: 68px !important;
+        top: 64px !important;
+        padding: 4px 0 6px;
+        margin: 0 !important;
     }
 
     #ev-reactor-dock .welcome-orb {
-        width: min(44vw, 156px) !important;
-        height: min(44vw, 156px) !important;
+        width: min(40vw, 140px) !important;
+        height: min(40vw, 140px) !important;
     }
 
     .assistant-main {
-        padding-top: 2px !important;
+        padding-top: 184px !important;
+        scroll-padding-top: 184px;
     }
 }
 
