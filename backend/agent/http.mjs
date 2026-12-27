@@ -301,6 +301,12 @@ export function createAgentApi({ engine, store, registry, adapters, mcpManager =
           providers: describeConfiguredProviders(env),
         },
         adapters: adapterStatus,
+        tts: {
+          configured: Boolean(String(env.ELEVENLABS_API_KEY || '').trim()),
+          provider: 'elevenlabs',
+          voiceId: String(env.ELEVENLABS_VOICE_ID || 'oyjIr5XAhIyRjfNq6spl').trim(),
+          modelId: String(env.ELEVENLABS_MODEL_ID || 'eleven_multilingual_v2').trim(),
+        },
         tools: registry.list({ env: engine.toolEnv, userId }),
         limits: { maxSteps: engine.cfg.maxSteps, maxToolCalls: engine.cfg.maxToolCalls, approvalTtlMs: engine.cfg.approvalTtlMs },
         persistence: store.durable === true

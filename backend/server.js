@@ -9,6 +9,7 @@ const { SKILL_HANDLERS, handleSkill } = require('./zapia-skills');
 const { TOOL_REGISTRY, detectEverydayTool, runLocalTool, explicit: everydayExplicit, extractAfter } = require('./everyday-tools');
 const ADVANCED = require('./advanced-intelligence');
 const INTERACTION = require('./interaction-brain');
+const ELEVENLABS = require('./elevenlabs');
 
 const PORT = Number(process.env.PORT || 8787);
 const API_TOKEN = process.env.EV_API_TOKEN || '';
@@ -226,6 +227,26 @@ function allowGeminiRequest(req) {
     }
   }
 
+  return true;
+}
+
+const ttsRequestCounts = new Map();
+function allowTtsRequest(req) {
+  const now = Date.now();
+  const ip = String(req.headers['x-forwarded-for'] || req.socket.remoteAddress || '')
+    .split(',')[0].trim();
+  let entry = ttsRequestCounts.get(ip);
+  if (!entry || now - entry.startedAt >= 60000) {
+    entry = { startedAt: now, count: 0 };
+  }
+  if (entry.count >= 20) return false;
+  entry.count++;
+  ttsRequestCounts.set(ip, entry);
+  if (ttsRequestCounts.size > 5000) {
+    for (const [key, value] of ttsRequestCounts) {
+      if (now - value.startedAt >= 60000) ttsRequestCounts.delete(key);
+    }
+  }
   return true;
 }
 
@@ -529,7 +550,54 @@ const server=http.createServer(async(req,res)=>{
         return json(res,503,{ok:false,service:'ev-backend',persistence:{configured:true,durable:false,type:'postgresql',status:'unavailable'}});
       }
     }
-    return json(res,200,{ok:true,service:'ev-backend',explicitActionsOnly:true,backgroundReplies:false,persistence,whatsappBridge:Boolean(WPP_BRIDGE_URL&&WPP_BRIDGE_TOKEN),googleOAuth:true,skills:Object.keys(SKILLS),everydayTools:Object.keys(TOOL_REGISTRY)});
+    return json(res,200,{ok:true,service:'ev-backend',explicitActionsOnly:true,backgroundReplies:false,persistence,tts:ELEVENLABS.elevenLabsStatus(process.env),whatsappBridge:Boolean(WPP_BRIDGE_URL&&WPP_BRIDGE_TOKEN),googleOAuth:true,skills:Object.keys(SKILLS),everydayTools:Object.keys(TOOL_REGISTRY)});
+  }
+  if(req.method==='GET'&&url.pathname==='/api/tts/status') {
+    return json(res,200,{ok:true,...ELEVENLABS.elevenLabsStatus(process.env)});
+  }
+  if(req.method==='POST'&&url.pathname==='/api/tts') {
+    if(!allowTtsRequest(req)) {
+      return json(res,429,{ok:false,code:'TTS_RATE_LIMITED',message:'Too many speech requests. Try again shortly.'});
+    }
+    let authed = authorized(req);
+    if(!authed && req.headers.authorization) {
+      const secret = String(process.env.EV_SESSION_SECRET || '');
+      if (secret.length >= 32) {
+        const { bearerFrom, verifyToken } = await import('./agent/auth.mjs');
+        const claims = await verifyToken(bearerFrom(req.headers), secret, { scope: 'owner' });
+        authed = Boolean(claims && claims.sub === 'owner');
+      }
+    }
+    if(!authed) {
+      return json(res,401,{ok:false,code:'UNAUTHORIZED',message:'Sign in with your EV owner passphrase to use ElevenLabs voice.'});
+    }
+    try {
+      const body = await readBody(req);
+      const result = await ELEVENLABS.synthesizeElevenLabs({
+        text: body?.text,
+        voiceId: typeof body?.voiceId === 'string' ? body.voiceId : '',
+        env: process.env,
+        fetchImpl: globalThis.fetch,
+      });
+      res.writeHead(200, {
+        'Content-Type': result.contentType,
+        'Content-Length': result.audio.length,
+        'Cache-Control': 'no-store',
+        'X-EV-TTS-Provider': 'elevenlabs',
+        'X-EV-TTS-Voice-Id': result.voiceId,
+        'X-EV-TTS-Model-Id': result.modelId,
+        'Access-Control-Allow-Headers': 'Content-Type, Authorization',
+        'Access-Control-Allow-Methods': 'GET, POST, DELETE, OPTIONS',
+        'Access-Control-Expose-Headers': 'X-EV-TTS-Provider, X-EV-TTS-Voice-Id, X-EV-TTS-Model-Id',
+      });
+      return res.end(result.audio);
+    } catch (error) {
+      return json(res, error.statusCode || 502, {
+        ok: false,
+        code: error.code || 'ELEVENLABS_UPSTREAM_ERROR',
+        message: error.message || 'ElevenLabs could not generate speech.',
+      });
+    }
   }
   if(req.method==='GET'&&url.pathname==='/api/interaction/brain') return json(res,200,{ok:true,capabilities:['acknowledgement','follow_up','clarification','emotion_tone','recent_context','opt_in_greeting_preview'],policy:INTERACTION.DEFAULT_POLICY,note:'No background messages or actions are performed.'});
   if(req.method==='POST'&&url.pathname==='/api/interaction/analyze') { const body=await readBody(req); return json(res,200,INTERACTION.analyze(body)); }

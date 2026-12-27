@@ -69,6 +69,29 @@ final class AndroidCommandExecutor {
                         : (result.optBoolean("verified") ? "verified" : "unverified");
                 data.put("executionStatus", execStatus);
             }
+            if (!data.has("verificationStatus")) {
+                JSONObject errObj = result.optJSONObject("error");
+                String errCode = errObj == null ? "" : errObj.optString("code", "");
+                String vStatus;
+                if (result.optBoolean("ok")) {
+                    if (result.optBoolean("partial", false) || data.optBoolean("partial", false)) {
+                        vStatus = "PARTIAL";
+                    } else if (result.optBoolean("verified")) {
+                        vStatus = "VERIFIED";
+                    } else {
+                        vStatus = "UNVERIFIED";
+                    }
+                } else if ("USER_STOPPED".equals(errCode) || "SENSITIVE_TARGET".equals(errCode)
+                        || "VOLUME_POLICY_BLOCKED".equals(errCode) || "ACCESSIBILITY_REQUIRED".equals(errCode)
+                        || "BUSY".equals(errCode) || "UNSUPPORTED_SEARCH_SUBMIT".equals(errCode)) {
+                    vStatus = "BLOCKED";
+                } else if (errCode.endsWith("_UNVERIFIED")) {
+                    vStatus = "UNVERIFIED";
+                } else {
+                    vStatus = "FAILED";
+                }
+                data.put("verificationStatus", vStatus);
+            }
         } catch (Exception ignored) { }
         return result;
     }

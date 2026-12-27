@@ -56,6 +56,9 @@ public final class WakeWordService extends Service {
     public static final String EXTRA_SENSITIVITY = "sensitivity";
     public static final String EXTRA_ATTRIBUTION_JSON = "attributionJson";
     public static final String EXTRA_PROFILE_JSON = "profileJson";
+    public static final String EXTRA_AUTH_TOKEN = "authToken";
+    private volatile String ttsSessionToken = "";
+    private volatile String activeSpeechSource = "android_tts";
     private static final String CHANNEL = "ev_wake_word";
     private static final int NOTIFICATION_ID = 812;
     private static final long RESTART_DELAY_MS = 65L;
@@ -449,6 +452,49 @@ public final class WakeWordService extends Service {
     private void speak(String value) {
         String cleaned = VoiceClarity.cleanForSpeech(value);
         if (cleaned.isEmpty()) return;
+        if (ElevenLabsPlayer.canAttempt(ttsSessionToken)) {
+            ttsStartedAtMs = SystemClock.elapsedRealtime();
+            ElevenLabsPlayer.speak(this, cleaned, ttsSessionToken, new ElevenLabsPlayer.Listener() {
+                @Override public void onPlaybackStarted() {
+                    handler.post(() -> {
+                        activeSpeechSource = "elevenlabs";
+                        speaking = true;
+                        ttsStartedAtMs = SystemClock.elapsedRealtime();
+                        emitVoiceState("speaking");
+                    });
+                }
+                @Override public void onPlaybackCompleted() {
+                    handler.post(() -> {
+                        speaking = false;
+                        ttsEndedAtMs = SystemClock.elapsedRealtime();
+                        if (pendingStopAfterSpeech) {
+                            pendingStopAfterSpeech = false;
+                            stopping = true;
+                            emitVoiceState("stopped");
+                            stopSelf();
+                            return;
+                        }
+                        emitVoiceState(mode == Mode.COMMAND ? "listening_command" : "listening_wake");
+                        if (restartAfterSpeech) {
+                            restartAfterSpeech = false;
+                            scheduleRestart(RESTART_DELAY_MS);
+                        }
+                    });
+                }
+                @Override public void onFallbackNeeded(String code, String message) {
+                    handler.post(() -> {
+                        activeSpeechSource = "android_tts_fallback";
+                        speakWithLocalTts(cleaned);
+                    });
+                }
+            });
+            return;
+        }
+        activeSpeechSource = "android_tts";
+        speakWithLocalTts(cleaned);
+    }
+
+    private void speakWithLocalTts(String cleaned) {
         if (!ttsReady || tts == null) { pendingSpeech = cleaned; return; }
         applyTtsLanguage(cleaned);
         requestAudioFocus();
@@ -496,6 +542,7 @@ public final class WakeWordService extends Service {
     }
 
     private void cancelSpeech() {
+        ElevenLabsPlayer.stop();
         pendingSpeech = null;
         finalUtteranceId = null;
         pendingStopAfterSpeech = false;
@@ -536,7 +583,8 @@ public final class WakeWordService extends Service {
             payload.put("language", languageTag);
             payload.put("listening", listening);
             payload.put("speaking", speaking);
-            payload.put("hasAudioFocus", hasAudioFocus);
+            payload.put("ttsProvider", activeSpeechSource);
+            payload.put("hasAudioFocus", hasAudioFocus || ElevenLabsPlayer.isPlaying());
             payload.put("rmsDb", currentRmsDb);
             payload.put("ambientRmsDb", ambientRmsDb);
             if (ownerVoiceProfile != null) {
@@ -580,6 +628,8 @@ public final class WakeWordService extends Service {
             return START_STICKY;
         }
         if (ACTION_SPEAK_TEXT.equals(action)) {
+            String nextToken = intent.getStringExtra(EXTRA_AUTH_TOKEN);
+            if (nextToken != null) ttsSessionToken = nextToken.trim();
             String nextText = intent.getStringExtra(EXTRA_TEXT);
             if (nextText != null && !nextText.trim().isEmpty()) {
                 speak(nextText.trim());
@@ -683,6 +733,8 @@ public final class WakeWordService extends Service {
     @Override public void onDestroy() {
         running = false;
         stopping = true;
+        ttsSessionToken = "";
+        ElevenLabsPlayer.stop();
         handler.removeCallbacksAndMessages(null);
         abandonAudioFocus();
         if (recognizer != null) { try { recognizer.cancel(); } catch (Exception ignored) { } recognizer.destroy(); }

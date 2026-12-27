@@ -387,7 +387,8 @@ document.addEventListener("DOMContentLoaded", () => {
             if (Array.isArray(task.receipts) && task.receipts.length) {
                 for (const r of task.receipts.slice(-3)) {
                     const line = document.createElement("p");
-                    line.textContent = `receipt (${r.toolId}): ${r.status}${r.summary ? ` — ${r.summary}` : ""}`;
+                    const vStatus = r.verificationStatus || r.data?.verificationStatus || (r.verified === true ? "VERIFIED" : (r.status === "blocked" ? "BLOCKED" : (r.status === "partial" ? "PARTIAL" : (r.status === "unverified" ? "UNVERIFIED" : (r.status === "failed" ? "FAILED" : r.status)))));
+                    line.textContent = `receipt (${r.toolId}): ${vStatus}${r.summary ? ` — ${r.summary}` : ""}`;
                     events.appendChild(line);
                 }
             }
@@ -734,6 +735,7 @@ document.addEventListener("DOMContentLoaded", () => {
         try {
             const login = await androidAgentRequest("/login", { method: "POST", body: { passphrase } });
             androidOwnerToken = login.token;
+            try { window.EVNative?.setTtsSessionToken?.(androidOwnerToken); } catch (_) { /* optional native bridge */ }
             try {
                 await loadAndroidDevices();
             } catch (_) {
@@ -751,6 +753,7 @@ document.addEventListener("DOMContentLoaded", () => {
             }
         } catch (error) {
             androidOwnerToken = null;
+            try { window.EVNative?.setTtsSessionToken?.(""); } catch (_) { /* optional native bridge */ }
             setAndroidDeviceStatus(error.message, "error");
         } finally {
             androidOwnerSignInButton.disabled = false;
@@ -770,7 +773,10 @@ document.addEventListener("DOMContentLoaded", () => {
             if (androidPairingCode) androidPairingCode.value = pairing.code;
             setAndroidDeviceStatus("Pairing code created. It expires in five minutes and can be used once.");
         } catch (error) {
-            if (error.code === "UNAUTHORIZED") androidOwnerToken = null;
+            if (error.code === "UNAUTHORIZED") {
+                androidOwnerToken = null;
+                try { window.EVNative?.setTtsSessionToken?.(""); } catch (_) { /* optional native bridge */ }
+            }
             setAndroidDeviceStatus(error.message, "error");
         } finally {
             androidCreatePairingButton.disabled = false;
@@ -1095,6 +1101,26 @@ async function askGemini(interaction = null) {
     return data.reply.trim();
 }
     
+    let activeTtsAudio = null;
+    let activeTtsAbort = null;
+    let activeTtsUrl = "";
+    let activeTtsGen = 0;
+
+    function cleanupWebTtsAudio() {
+        if (activeTtsAbort) {
+            try { activeTtsAbort.abort(); } catch (_) { /* ignore */ }
+            activeTtsAbort = null;
+        }
+        if (activeTtsAudio) {
+            try { activeTtsAudio.pause(); activeTtsAudio.src = ""; } catch (_) { /* ignore */ }
+            activeTtsAudio = null;
+        }
+        if (activeTtsUrl) {
+            try { URL.revokeObjectURL(activeTtsUrl); } catch (_) { /* ignore */ }
+            activeTtsUrl = "";
+        }
+    }
+
     function resetSpeakButton() {
         if (activeSpeakButton?.isConnected) {
             activeSpeakButton.textContent = "🔊 Read aloud";
@@ -1105,8 +1131,14 @@ async function askGemini(interaction = null) {
     }
 
     function stopSpeaking(resumeVoice = true) {
+        activeTtsGen++;
+        cleanupWebTtsAudio();
         if ("speechSynthesis" in window) window.speechSynthesis.cancel();
         try { window.EVNative?.cancelSpeech?.(); } catch (_) { /* Optional native bridge. */ }
+        if (window.evVoiceState?.speaking) {
+            window.evVoiceState = { ...window.evVoiceState, speaking: false };
+            window.dispatchEvent(new CustomEvent("ev:voice-state", { detail: window.evVoiceState }));
+        }
         resetSpeakButton();
         if (resumeVoice && voiceConversationActive) scheduleVoiceListening(350);
     }
@@ -1139,43 +1171,27 @@ async function askGemini(interaction = null) {
         return score;
     }
 
-    function speak(text, button = null) {
-        const speechText = cleanTextForSpeech(text);
-        if (!speechText) return;
-        if (window.EVNative?.speakText && (!("speechSynthesis" in window) || wakeEnabled || /Android/i.test(navigator.userAgent || ""))) {
-            stopSpeaking(false);
-            clearVoiceIdleTimer();
-            try { window.EVNative.speakText(speechText); } catch (_) { /* ignore */ }
-            if (voiceConversationActive) scheduleVoiceListening(750);
-            return;
-        }
+    function speakWithBrowserSynthesis(speechText, button = null, fallbackNote = "") {
         if (!("speechSynthesis" in window) || !("SpeechSynthesisUtterance" in window)) {
-            if (ttsStatus) ttsStatus.textContent = "Text-to-speech is not supported by this browser.";
+            if (ttsStatus) ttsStatus.textContent = fallbackNote || "Text-to-speech is not supported by this browser.";
             if (voiceConversationActive) scheduleVoiceListening(500);
             return;
         }
-        stopSpeaking(false);
-        clearVoiceIdleTimer();
+        if (fallbackNote && ttsStatus) ttsStatus.textContent = fallbackNote;
         if (voiceConversationActive && isListening && recognition) {
             try { recognition.stop(); } catch (_) { /* Already stopped by the browser. */ }
         }
         const utterance = new SpeechSynthesisUtterance(speechText);
-
         const voices = window.speechSynthesis.getVoices();
         const isTelugu = /[\u0C00-\u0C7F]/.test(speechText);
         const targetLanguage = isTelugu ? "te-IN" : (voiceInputLanguage?.value === "hi-IN" ? "hi-IN" : (voiceInputLanguage?.value === "en-US" ? "en-US" : "en-IN"));
-
         const selectedVoice = getSelectedTtsVoice(voices);
         const matchingVoice =
             selectedVoice?.lang?.toLowerCase().startsWith(targetLanguage.slice(0, 2).toLowerCase())
                 ? selectedVoice
                 : [...voices].sort((a, b) => scoreSpeechVoice(b, targetLanguage) - scoreSpeechVoice(a, targetLanguage))
                     .find((voice) => scoreSpeechVoice(voice, targetLanguage) > 0);
-
-        if (matchingVoice) {
-            utterance.voice = matchingVoice;
-        }
-
+        if (matchingVoice) utterance.voice = matchingVoice;
         utterance.lang = targetLanguage;
         utterance.rate = preferredTtsRate;
         utterance.pitch = preferredTtsPitch;
@@ -1185,17 +1201,119 @@ async function askGemini(interaction = null) {
             button.textContent = "⏹ Stop";
             button.setAttribute("aria-pressed", "true");
         }
+        utterance.onstart = () => {
+            if (activeUtterance !== utterance) return;
+            window.evVoiceState = { ...(window.evVoiceState || {}), speaking: true, status: "speaking" };
+            window.dispatchEvent(new CustomEvent("ev:voice-state", { detail: window.evVoiceState }));
+        };
         utterance.onend = () => {
             if (activeUtterance !== utterance) return;
+            window.evVoiceState = { ...(window.evVoiceState || {}), speaking: false };
+            window.dispatchEvent(new CustomEvent("ev:voice-state", { detail: window.evVoiceState }));
             resetSpeakButton();
             if (voiceConversationActive) scheduleVoiceListening(550);
         };
         utterance.onerror = () => {
             if (activeUtterance !== utterance) return;
+            window.evVoiceState = { ...(window.evVoiceState || {}), speaking: false };
+            window.dispatchEvent(new CustomEvent("ev:voice-state", { detail: window.evVoiceState }));
             resetSpeakButton();
             if (voiceConversationActive) scheduleVoiceListening(700);
         };
         window.speechSynthesis.speak(utterance);
+    }
+
+    async function speakWithElevenLabsWeb(speechText, button, gen) {
+        const controller = new AbortController();
+        activeTtsAbort = controller;
+        const timer = window.setTimeout(() => controller.abort(), 20000);
+        try {
+            const res = await fetch(`${EV_BACKEND_BASE}/api/tts`, {
+                method: "POST",
+                headers: {
+                    "Content-Type": "application/json",
+                    "Authorization": `Bearer ${androidOwnerToken}`,
+                    "Accept": "audio/mpeg",
+                },
+                body: JSON.stringify({ text: speechText }),
+                signal: controller.signal,
+            });
+            window.clearTimeout(timer);
+            if (gen !== activeTtsGen) return;
+            if (!res.ok) {
+                const errData = await res.json().catch(() => ({}));
+                const note = errData?.code === "ELEVENLABS_NOT_CONFIGURED"
+                    ? "ElevenLabs key not set on backend; using browser voice fallback."
+                    : (errData?.message ? `${errData.message} Using browser voice fallback.` : "ElevenLabs unavailable; using browser voice fallback.");
+                speakWithBrowserSynthesis(speechText, button, note);
+                return;
+            }
+            const blob = await res.blob();
+            if (gen !== activeTtsGen) return;
+            if (!blob || blob.size < 256) {
+                speakWithBrowserSynthesis(speechText, button, "ElevenLabs returned empty audio; using browser voice fallback.");
+                return;
+            }
+            const url = URL.createObjectURL(blob);
+            const audio = new Audio(url);
+            audio.preload = "auto";
+            activeTtsUrl = url;
+            activeTtsAudio = audio;
+            activeSpeakButton = button;
+            if (button) {
+                button.textContent = "⏹ Stop";
+                button.setAttribute("aria-pressed", "true");
+            }
+            audio.onplay = () => {
+                if (gen !== activeTtsGen) return;
+                if (ttsStatus) ttsStatus.textContent = "Speaking with ElevenLabs voice.";
+                window.evVoiceState = { ...(window.evVoiceState || {}), speaking: true, status: "speaking" };
+                window.dispatchEvent(new CustomEvent("ev:voice-state", { detail: window.evVoiceState }));
+            };
+            audio.onended = () => {
+                if (gen !== activeTtsGen) return;
+                cleanupWebTtsAudio();
+                window.evVoiceState = { ...(window.evVoiceState || {}), speaking: false };
+                window.dispatchEvent(new CustomEvent("ev:voice-state", { detail: window.evVoiceState }));
+                resetSpeakButton();
+                if (voiceConversationActive) scheduleVoiceListening(550);
+            };
+            audio.onerror = () => {
+                if (gen !== activeTtsGen) return;
+                cleanupWebTtsAudio();
+                window.evVoiceState = { ...(window.evVoiceState || {}), speaking: false };
+                window.dispatchEvent(new CustomEvent("ev:voice-state", { detail: window.evVoiceState }));
+                resetSpeakButton();
+                speakWithBrowserSynthesis(speechText, button, "ElevenLabs playback failed; using browser voice fallback.");
+            };
+            await audio.play();
+        } catch (_) {
+            window.clearTimeout(timer);
+            if (gen !== activeTtsGen) return;
+            cleanupWebTtsAudio();
+            speakWithBrowserSynthesis(speechText, button, "Could not play ElevenLabs audio; using browser voice fallback.");
+        } finally {
+            if (activeTtsAbort === controller) activeTtsAbort = null;
+        }
+    }
+
+    function speak(text, button = null) {
+        const speechText = cleanTextForSpeech(text);
+        if (!speechText) return;
+        stopSpeaking(false);
+        clearVoiceIdleTimer();
+        const gen = activeTtsGen;
+        if (window.EVNative?.speakText && (!("speechSynthesis" in window) || wakeEnabled || /Android/i.test(navigator.userAgent || ""))) {
+            try { window.EVNative.setTtsSessionToken?.(androidOwnerToken || ""); } catch (_) { /* optional */ }
+            try { window.EVNative.speakText(speechText); } catch (_) { /* ignore */ }
+            if (voiceConversationActive) scheduleVoiceListening(750);
+            return;
+        }
+        if (androidOwnerToken) {
+            speakWithElevenLabsWeb(speechText, button, gen);
+            return;
+        }
+        speakWithBrowserSynthesis(speechText, button);
     }
 
     // Skill router: no background actions. A skill runs only after an explicit command.
@@ -1464,6 +1582,7 @@ async function askGemini(interaction = null) {
         }
         const isTeluguDeviceCommand = /(?:వెనక్కి|బ్యాక్|హోమ్|స్క్రీన్|వాల్యూమ్|ఓపెన్|తెరువు|వెతుకు|యూట్యూబ్|సెట్టింగ్స్)/.test(userText);
         if (androidOwnerToken && (
+            pendingNativeVoiceCommand ||
             isTeluguDeviceCommand ||
             /\b(?:search (?:the )?web|web search|find current|open|launch|start|list|show|tap|click|long press|scroll|swipe|go back|go home|recents|notifications|quick settings|settings|volume|mute|unmute|play|pause|next track|previous track|capture screen|what(?:'s| is) on (?:my )?screen|read (?:my )?screen|youtube|weather|news|time|schedule|routine|again|a little more)\b/i.test(commandText)
         )) {
@@ -2569,6 +2688,18 @@ async function startNewConversation() {
     });
 
     const ONBOARDING_KEY = "ev.onboardingDone";
+    const onbMicStatus = document.getElementById("ev-onb-mic-status");
+    const onbSpeechStatus = document.getElementById("ev-onb-speech-status");
+    const onbA11yStatus = document.getElementById("ev-onb-a11y-status");
+    const onbNotifStatus = document.getElementById("ev-onb-notif-status");
+    const onbSummary = document.getElementById("ev-onb-summary");
+    const onbMicBtn = document.getElementById("ev-onb-mic-btn");
+    const onbA11yBtn = document.getElementById("ev-onb-a11y-btn");
+    const onbNotifBtn = document.getElementById("ev-onb-notif-btn");
+    const onbRefreshBtn = document.getElementById("ev-onb-refresh-btn");
+    const openOnboardingButton = document.getElementById("ev-open-onboarding");
+    let lastKnownMicGranted = null;
+
     function dismissOnboarding(openSettings = false) {
         if (onboardingPanel) onboardingPanel.hidden = true;
         try { localStorage.setItem(ONBOARDING_KEY, "1"); } catch (_) { /* ignore */ }
@@ -2584,6 +2715,28 @@ async function startNewConversation() {
     onboardingDismiss?.addEventListener("click", () => dismissOnboarding(false));
     onboardingDone?.addEventListener("click", () => dismissOnboarding(false));
     onboardingSettings?.addEventListener("click", () => dismissOnboarding(true));
+    openOnboardingButton?.addEventListener("click", () => {
+        if (onboardingPanel) {
+            onboardingPanel.hidden = false;
+            document.body.classList.remove("menu-open");
+            refreshNativePermissions();
+            onboardingPanel.scrollIntoView({ behavior: "smooth", block: "start" });
+        }
+    });
+    onbMicBtn?.addEventListener("click", () => {
+        if (window.EVNative?.requestMicrophonePermission) window.EVNative.requestMicrophonePermission();
+        else if (window.EVNative?.enableWakeWord) window.EVNative.enableWakeWord();
+        else if (onbSummary) onbSummary.textContent = "Microphone permission prompts run inside the EV Android app.";
+    });
+    onbA11yBtn?.addEventListener("click", () => {
+        if (window.EVNative?.openAccessibilitySettings) window.EVNative.openAccessibilitySettings();
+        else if (onbSummary) onbSummary.textContent = "Open Accessibility Settings inside the EV Android app.";
+    });
+    onbNotifBtn?.addEventListener("click", () => {
+        if (window.EVNative?.openNotificationSettings) window.EVNative.openNotificationSettings();
+        else if (onbSummary) onbSummary.textContent = "Open Notification Settings inside the EV Android app.";
+    });
+    onbRefreshBtn?.addEventListener("click", () => refreshNativePermissions());
 
     floatingTaskReview?.addEventListener("click", () => {
         if (activeFloatingTaskCard) activeFloatingTaskCard.scrollIntoView({ behavior: "smooth", block: "center" });
@@ -2620,20 +2773,73 @@ async function startNewConversation() {
             : `Not enrolled yet · sensitivity: ${info.sensitivity || "balanced"}.`;
     }
 
+    function applyPermissionObject(p) {
+        if (!p || typeof p !== "object") return;
+        const label = (v) => (v ? "ON" : "OFF");
+        const grantedText = (v) => (v ? "GRANTED" : "NOT GRANTED");
+        if (overlayToggle && typeof p.overlayVisible === "boolean") overlayToggle.checked = p.overlayVisible;
+        if (permStatusText) {
+            const speechLabel = typeof p.speechRecognition === "boolean" ? ` · Speech: ${p.speechRecognition ? "READY" : "UNAVAILABLE"}` : "";
+            permStatusText.textContent = `Mic: ${label(p.microphone)} · Notifications: ${label(p.notifications)} · Accessibility: ${label(p.accessibility)}${speechLabel} · Screen capture: ${label(p.screenCapture)} · Emblem: ${label(p.overlayVisible)}`;
+        }
+        if (onbMicStatus) onbMicStatus.textContent = grantedText(p.microphone);
+        if (onbMicBtn) {
+            onbMicBtn.hidden = Boolean(p.microphone);
+            onbMicBtn.disabled = Boolean(p.microphone);
+        }
+        if (onbSpeechStatus) {
+            onbSpeechStatus.textContent = typeof p.speechRecognition === "boolean"
+                ? (p.speechRecognition ? "AVAILABLE" : "UNAVAILABLE (install/enable Google speech services)")
+                : "CHECK ON ANDROID";
+        }
+        if (onbA11yStatus) onbA11yStatus.textContent = p.accessibility ? "ON (phone control & floating emblem ready)" : "OFF";
+        if (onbA11yBtn) onbA11yBtn.hidden = Boolean(p.accessibility);
+        if (onbNotifStatus) onbNotifStatus.textContent = p.notifications ? "ON" : "OFF (optional — can skip)";
+        if (onbNotifBtn) onbNotifBtn.hidden = Boolean(p.notifications);
+        if (onbSummary) {
+            if (lastKnownMicGranted === true && p.microphone === false) {
+                onbSummary.textContent = "Microphone permission was revoked. Re-enable it to resume voice commands.";
+            } else if (p.microphone && p.accessibility) {
+                onbSummary.textContent = "Essential permissions are enabled. You can continue to EV or adjust optional settings anytime.";
+            } else {
+                const missing = [];
+                if (!p.microphone) missing.push("Microphone");
+                if (!p.accessibility) missing.push("Accessibility");
+                onbSummary.textContent = `Still off: ${missing.join(" and ")}. You can enable them now or continue and manage them later in Settings.`;
+            }
+        }
+        lastKnownMicGranted = Boolean(p.microphone);
+    }
+
     function refreshNativePermissions() {
-        if (!window.EVNative?.permissionStatus) return;
+        if (!window.EVNative?.permissionStatus) {
+            if (onbMicStatus) onbMicStatus.textContent = "Open in Android app";
+            if (onbSpeechStatus) onbSpeechStatus.textContent = ("SpeechRecognition" in window || "webkitSpeechRecognition" in window) ? "Browser speech available" : "Unavailable in this browser";
+            if (onbA11yStatus) onbA11yStatus.textContent = "Android app only";
+            if (onbNotifStatus) onbNotifStatus.textContent = "Optional (Android app)";
+            return;
+        }
         try {
             const p = JSON.parse(window.EVNative.permissionStatus() || "{}");
-            if (overlayToggle && typeof p.overlayVisible === "boolean") overlayToggle.checked = p.overlayVisible;
-            if (permStatusText) {
-                const label = (v) => (v ? "ON" : "OFF");
-                permStatusText.textContent = `Mic: ${label(p.microphone)} · Notifications: ${label(p.notifications)} · Accessibility: ${label(p.accessibility)} · Screen capture: ${label(p.screenCapture)} · Emblem: ${label(p.overlayVisible)}`;
-            }
+            applyPermissionObject(p);
             if (window.EVNative.ownerVoiceStatus) renderOwnerVoiceStatus(window.EVNative.ownerVoiceStatus());
         } catch (_) {
             if (permStatusText) permStatusText.textContent = "Could not read Android permission status.";
         }
     }
+
+    window.addEventListener("ev-native-permissions-updated", (event) => {
+        try {
+            const p = typeof event.detail === "string" ? JSON.parse(event.detail || "{}") : event.detail;
+            applyPermissionObject(p);
+        } catch (_) { /* ignore malformed payload */ }
+    });
+    document.addEventListener("visibilitychange", () => {
+        if (!document.hidden && window.EVNative?.permissionStatus) refreshNativePermissions();
+    });
+    window.addEventListener("focus", () => {
+        if (window.EVNative?.permissionStatus) refreshNativePermissions();
+    });
 
     overlayToggle?.addEventListener("change", () => {
         if (!window.EVNative?.setOverlayEnabled) {
@@ -2671,7 +2877,7 @@ async function startNewConversation() {
         try { window.EVNative.setVoiceSensitivity(ownerVoiceSensitivity.value); } catch (_) { }
     });
     window.addEventListener("ev-native-owner-voice", (event) => renderOwnerVoiceStatus(event.detail));
-    if (window.EVNative?.permissionStatus) refreshNativePermissions();
+    refreshNativePermissions();
 
     appNoteSaveButton?.addEventListener("click", async () => {
         if (!androidOwnerToken) return;
@@ -2807,13 +3013,20 @@ async function startNewConversation() {
             setVoiceModeStatus("Wake-word listening hit a temporary error; retrying automatically. Tap the mic to speak directly.", false, false);
         } else if (stateObj.state === "tts_error") {
             setVoiceModeStatus(stateObj.detail || "Speech output failed. Check your Android Text-to-Speech engine in Settings.", false, false);
+            if (ttsStatus) ttsStatus.textContent = stateObj.detail || "Speech output failed.";
+        } else if (stateObj.state === "tts_fallback") {
+            const note = stateObj.detail ? `${stateObj.detail} Using Android voice fallback.` : "ElevenLabs unavailable; using Android voice fallback.";
+            setVoiceModeStatus(note, false, false);
+            if (ttsStatus) ttsStatus.textContent = note;
         } else if (stateObj.state === "tts_lang_missing") {
             const missing = stateObj.detail || stateObj.language || "requested language";
             setVoiceModeStatus(`Voice pack for ${missing} is not installed on this phone; EV fell back to available English voice.`, false, false);
         } else if (stateObj.state === "listening_command") {
             setVoiceModeStatus(`Listening for command (${stateObj.language || "en-IN"})…`, true, false);
         } else if (stateObj.state === "speaking") {
-            setVoiceModeStatus("EV speaking… speak or tap Stop to interrupt.", true, false);
+            const providerLabel = stateObj.ttsProvider === "elevenlabs" ? "EV speaking (ElevenLabs)" : "EV speaking";
+            setVoiceModeStatus(`${providerLabel}… speak or tap Stop to interrupt.`, true, false);
+            if (ttsStatus && stateObj.ttsProvider === "elevenlabs") ttsStatus.textContent = "Speaking with ElevenLabs voice.";
         }
     });
     if (clearButton) clearButton.addEventListener("click", clearChat);
