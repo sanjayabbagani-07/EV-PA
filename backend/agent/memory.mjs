@@ -138,3 +138,32 @@ export function buildMemorySummary(messages = [], { conversationId = '', maxChar
     links: conversationId ? [`conversation:${conversationId}`] : [],
   };
 }
+
+export function summarizeMemoriesWithProvenance(memories = [], { query = '', now = Date.now(), limit = 10 } = {}) {
+  const list = Array.isArray(memories) ? memories : [];
+  let excludedSensitive = 0;
+  let excludedExpired = 0;
+  for (const m of list) {
+    if (!m || typeof m.text !== 'string') continue;
+    if (looksSensitive(m.text)) excludedSensitive += 1;
+    else if (isMemoryExpired(m, now)) excludedExpired += 1;
+  }
+  const ranked = rankMemories(list, query, { now, limit });
+  const memoryIds = ranked.map((m) => m.id).filter(Boolean);
+  const sources = [...new Set(ranked.map((m) => m.source || 'user'))];
+  const avgConfidence = ranked.length
+    ? Number((ranked.reduce((sum, m) => sum + Number(m.confidence ?? 0.9), 0) / ranked.length).toFixed(3))
+    : 0;
+  const summary = ranked.length
+    ? ranked.map((m) => `- [${m.category || m.type || 'fact'}|${m.source || 'user'}] ${m.text}`).join('\n')
+    : '';
+  return {
+    summary,
+    memoryIds,
+    sources,
+    avgConfidence,
+    excludedSensitive,
+    excludedExpired,
+  };
+}
+

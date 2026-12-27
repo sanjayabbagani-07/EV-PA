@@ -439,7 +439,7 @@ document.addEventListener("DOMContentLoaded", () => {
             ackTimer = window.setTimeout(() => {
                 ackTimer = null;
                 speak(/[\u0C00-\u0C7F]/.test(text) ? "చూస్తున్నాను." : "On it.");
-            }, 450);
+            }, 1200);
         }
         messageInput.disabled = true;
         sendButton.disabled = true;
@@ -1306,7 +1306,6 @@ async function askGemini(interaction = null) {
         if (window.EVNative?.speakText && (!("speechSynthesis" in window) || wakeEnabled || /Android/i.test(navigator.userAgent || ""))) {
             try { window.EVNative.setTtsSessionToken?.(androidOwnerToken || ""); } catch (_) { /* optional */ }
             try { window.EVNative.speakText(speechText); } catch (_) { /* ignore */ }
-            if (voiceConversationActive) scheduleVoiceListening(750);
             return;
         }
         if (androidOwnerToken) {
@@ -2331,8 +2330,14 @@ async function startNewConversation() {
     }
 
     if (ttsAutoRead) {
-        try { ttsAutoRead.checked = localStorage.getItem(TTS_AUTO_READ_KEY) === "true"; }
-        catch (_) { ttsAutoRead.checked = false; }
+        try {
+            const savedAutoRead = localStorage.getItem(TTS_AUTO_READ_KEY);
+            ttsAutoRead.checked = savedAutoRead === null
+                ? Boolean(window.EVNative?.speakText)
+                : savedAutoRead === "true";
+        } catch (_) {
+            ttsAutoRead.checked = Boolean(window.EVNative?.speakText);
+        }
         if (ttsStatus) ttsStatus.textContent = ttsAutoRead.checked
             ? "Text replies will be read aloud automatically. Voice chat always speaks while active."
             : "Text chat stays quiet unless you tap Read aloud. Voice chat speaks while active.";
@@ -3011,6 +3016,10 @@ async function startNewConversation() {
             setVoiceModeStatus("Speech recognition is unavailable on this device. Install or enable Google speech services, or type your command.", false, false);
         } else if (stateObj.state === "wake_error") {
             setVoiceModeStatus("Wake-word listening hit a temporary error; retrying automatically. Tap the mic to speak directly.", false, false);
+        } else if (stateObj.state === "tts_muted") {
+            const muteMsg = stateObj.detail || "Media volume is 0 — turn up your phone volume to hear EV.";
+            setVoiceModeStatus(muteMsg, false, false);
+            if (ttsStatus) ttsStatus.textContent = muteMsg;
         } else if (stateObj.state === "tts_error") {
             setVoiceModeStatus(stateObj.detail || "Speech output failed. Check your Android Text-to-Speech engine in Settings.", false, false);
             if (ttsStatus) ttsStatus.textContent = stateObj.detail || "Speech output failed.";

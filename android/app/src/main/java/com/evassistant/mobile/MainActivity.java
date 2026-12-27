@@ -131,7 +131,7 @@ public final class MainActivity extends Activity {
         try{
             if(appAudioManager==null)appAudioManager=(AudioManager)getSystemService(AUDIO_SERVICE);
             if(appAudioManager==null||appHasAudioFocus)return;
-            AudioAttributes attrs=new AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_ASSISTANT).setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build();
+            AudioAttributes attrs=new AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA).setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build();
             appFocusRequest=new AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK).setAudioAttributes(attrs).setOnAudioFocusChangeListener(appFocusListener).build();
             appHasAudioFocus=appAudioManager.requestAudioFocus(appFocusRequest)==AudioManager.AUDIOFOCUS_REQUEST_GRANTED;
         }catch(RuntimeException ignored){}
@@ -144,11 +144,21 @@ public final class MainActivity extends Activity {
             }
         }catch(RuntimeException ignored){}
     }
+    private boolean appTtsTriedGoogleEngine;
     private void initAppTts(){
+        initAppTts(null);
+    }
+    private void initAppTts(String enginePackage){
         try{
-            appTts=new TextToSpeech(getApplicationContext(),status->{
+            TextToSpeech.OnInitListener listener=status->{
                 appTtsReady=(status==TextToSpeech.SUCCESS);
                 if(appTtsReady){
+                    try{
+                        appTts.setAudioAttributes(new AudioAttributes.Builder()
+                            .setUsage(AudioAttributes.USAGE_MEDIA)
+                            .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+                            .build());
+                    }catch(RuntimeException ignored){}
                     appTts.setOnUtteranceProgressListener(new UtteranceProgressListener(){
                         @Override public void onStart(String utteranceId){
                             deviceHeartbeatHandler.post(()->{appTtsSpeaking=true;emitAppVoiceState("speaking",true,"","android_tts");});
@@ -168,26 +178,41 @@ public final class MainActivity extends Activity {
                         String next=pendingAppSpeech;pendingAppSpeech=null;
                         speakWithAppTts(next);
                     }
+                }else if(!appTtsTriedGoogleEngine&&!"com.google.android.tts".equals(enginePackage)){
+                    appTtsTriedGoogleEngine=true;
+                    try{if(appTts!=null)appTts.shutdown();}catch(RuntimeException ignored){}
+                    appTts=null;
+                    initAppTts("com.google.android.tts");
                 }else{
                     pendingAppSpeech=null;
-                    emitAppVoiceState("tts_error",false,"Android Text-to-Speech failed to initialize.","android_tts");
+                    emitAppVoiceState("tts_error",false,"Android Text-to-Speech failed to initialize. Install Speech Services by Google.","android_tts");
                 }
-            });
+            };
+            appTts=(enginePackage==null)?new TextToSpeech(getApplicationContext(),listener):new TextToSpeech(getApplicationContext(),listener,enginePackage);
         }catch(RuntimeException ignored){
             appTts=null;appTtsReady=false;pendingAppSpeech=null;
             emitAppVoiceState("tts_error",false,"Android Text-to-Speech is unavailable on this device.","android_tts");
         }
+    }
+    private boolean isMediaVolumeMuted(){
+        try{
+            if(appAudioManager==null)appAudioManager=(AudioManager)getSystemService(AUDIO_SERVICE);
+            return appAudioManager!=null&&appAudioManager.getStreamVolume(AudioManager.STREAM_MUSIC)==0;
+        }catch(RuntimeException ignored){return false;}
     }
     private void onAppUtteranceFinished(String utteranceId,boolean isError){
         if(!isError&&finalAppUtteranceId!=null&&!finalAppUtteranceId.equals(utteranceId))return;
         finalAppUtteranceId=null;
         appTtsSpeaking=false;
         abandonAppAudioFocus();
-        emitAppVoiceState(isError?"tts_error":"idle",false,isError?"Speech synthesis failed.":"","android_tts");
+        emitAppVoiceState(isError?"tts_error":"idle",false,isError?"Speech synthesis failed. Check TTS voice data in Android Settings.":"","android_tts");
     }
     private void speakWithElevenLabsOrFallback(String rawText){
         final String token=ttsSessionToken;
         stopAppTts();
+        if(isMediaVolumeMuted()){
+            emitAppVoiceState("tts_muted",false,"Media volume is 0. Turn up your phone volume to hear EV.","android_tts");
+        }
         if(ElevenLabsPlayer.canAttempt(token)){
             ElevenLabsPlayer.speak(this,rawText,token,new ElevenLabsPlayer.Listener(){
                 @Override public void onPlaybackStarted(){
@@ -214,6 +239,9 @@ public final class MainActivity extends Activity {
         if(appTts==null){pendingAppSpeech=cleaned;initAppTts();return;}
         if(!appTtsReady){pendingAppSpeech=cleaned;return;}
         try{
+            if(isMediaVolumeMuted()){
+                emitAppVoiceState("tts_muted",false,"Media volume is 0. Turn up your phone volume to hear EV.","android_tts");
+            }
             int langRes=VoiceClarity.applyVoiceSettingsChecked(this,appTts,VoiceClarity.getLanguage(this),cleaned);
             if(langRes==TextToSpeech.LANG_MISSING_DATA||langRes==TextToSpeech.LANG_NOT_SUPPORTED){
                 String missingLang=VoiceClarity.containsTelugu(cleaned)?"te-IN":VoiceClarity.getLanguage(this);
@@ -227,10 +255,25 @@ public final class MainActivity extends Activity {
             String batch="ev-app-"+SystemClock.elapsedRealtime()+"-";
             finalAppUtteranceId=batch+(nonEmpty.size()-1);
             appTtsSpeaking=true;
+            boolean anyQueued=false;
             for(int i=0;i<nonEmpty.size();i++){
                 int mode=(i==0)?TextToSpeech.QUEUE_FLUSH:TextToSpeech.QUEUE_ADD;
-                appTts.speak(nonEmpty.get(i),mode,null,batch+i);
-                if(i<nonEmpty.size()-1)appTts.playSilentUtterance(140L,TextToSpeech.QUEUE_ADD,batch+"p"+i);
+                int res=appTts.speak(nonEmpty.get(i),mode,null,batch+i);
+                if(res==TextToSpeech.SUCCESS){
+                    anyQueued=true;
+                    if(i<nonEmpty.size()-1)appTts.playSilentUtterance(140L,TextToSpeech.QUEUE_ADD,batch+"p"+i);
+                }
+            }
+            if(!anyQueued){
+                // Retry once with universal Locale.US in case the selected voice/engine rejected the first locale.
+                appTts.setLanguage(Locale.US);
+                int retryRes=appTts.speak(cleaned,TextToSpeech.QUEUE_FLUSH,null,batch+"retry");
+                if(retryRes!=TextToSpeech.SUCCESS){
+                    finalAppUtteranceId=null;appTtsSpeaking=false;abandonAppAudioFocus();
+                    emitAppVoiceState("tts_error",false,"Android TTS engine rejected speech output. Check Speech Services by Google.","android_tts");
+                }else{
+                    finalAppUtteranceId=batch+"retry";
+                }
             }
         }catch(RuntimeException ignored){
             finalAppUtteranceId=null;appTtsSpeaking=false;abandonAppAudioFocus();

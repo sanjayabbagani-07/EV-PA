@@ -93,6 +93,7 @@ public final class WakeWordService extends Service {
     private boolean stopping;
     private boolean permissionRevoked;
     private boolean ttsReady;
+    private boolean ttsTriedGoogleEngine;
     private boolean enrollingVoice;
     private boolean sessionPushToTalk;
     private long ttsStartedAtMs;
@@ -148,34 +149,7 @@ public final class WakeWordService extends Service {
             return;
         }
         running = true;
-        tts = new TextToSpeech(this, status -> {
-            ttsReady = status == TextToSpeech.SUCCESS;
-            if (ttsReady) {
-                applyTtsLanguage();
-                tts.setOnUtteranceProgressListener(new UtteranceProgressListener() {
-                    @Override public void onStart(String utteranceId) {
-                        handler.post(() -> {
-                            speaking = true;
-                            emitVoiceState("speaking");
-                        });
-                    }
-                    @Override public void onDone(String utteranceId) {
-                        handler.post(() -> onUtteranceFinished(utteranceId, false));
-                    }
-                    @Override public void onError(String utteranceId) {
-                        handler.post(() -> onUtteranceFinished(utteranceId, true));
-                    }
-                });
-                if (pendingSpeech != null) {
-                    String next = pendingSpeech;
-                    pendingSpeech = null;
-                    speak(next);
-                }
-            } else {
-                pendingSpeech = null;
-                emitVoiceState("tts_error");
-            }
-        });
+        initLocalTts(null);
         if (!SpeechRecognizer.isRecognitionAvailable(this)) {
             emitVoiceState("recognizer_unavailable");
             return;
@@ -245,6 +219,66 @@ public final class WakeWordService extends Service {
         return checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED;
     }
 
+    private void initLocalTts(String enginePackage) {
+        try {
+            TextToSpeech.OnInitListener listener = status -> {
+                ttsReady = status == TextToSpeech.SUCCESS;
+                if (ttsReady && tts != null) {
+                    try {
+                        tts.setAudioAttributes(new AudioAttributes.Builder()
+                                .setUsage(AudioAttributes.USAGE_MEDIA)
+                                .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+                                .build());
+                    } catch (RuntimeException ignored) { }
+                    applyTtsLanguage();
+                    tts.setOnUtteranceProgressListener(new UtteranceProgressListener() {
+                        @Override public void onStart(String utteranceId) {
+                            handler.post(() -> {
+                                speaking = true;
+                                emitVoiceState("speaking");
+                            });
+                        }
+                        @Override public void onDone(String utteranceId) {
+                            handler.post(() -> onUtteranceFinished(utteranceId, false));
+                        }
+                        @Override public void onError(String utteranceId) {
+                            handler.post(() -> onUtteranceFinished(utteranceId, true));
+                        }
+                    });
+                    if (pendingSpeech != null) {
+                        String next = pendingSpeech;
+                        pendingSpeech = null;
+                        speak(next);
+                    }
+                } else if (!ttsTriedGoogleEngine && !"com.google.android.tts".equals(enginePackage)) {
+                    ttsTriedGoogleEngine = true;
+                    try { if (tts != null) tts.shutdown(); } catch (RuntimeException ignored) { }
+                    tts = null;
+                    initLocalTts("com.google.android.tts");
+                } else {
+                    pendingSpeech = null;
+                    emitVoiceState("tts_error");
+                }
+            };
+            tts = (enginePackage == null)
+                    ? new TextToSpeech(this, listener)
+                    : new TextToSpeech(this, listener, enginePackage);
+        } catch (RuntimeException ignored) {
+            tts = null;
+            ttsReady = false;
+            pendingSpeech = null;
+            emitVoiceState("tts_error");
+        }
+    }
+
+    private boolean isMediaVolumeMuted() {
+        try {
+            return audioManager != null && audioManager.getStreamVolume(AudioManager.STREAM_MUSIC) == 0;
+        } catch (RuntimeException ignored) {
+            return false;
+        }
+    }
+
     private void applyTtsLanguage() {
         applyTtsLanguage(null);
     }
@@ -312,7 +346,7 @@ public final class WakeWordService extends Service {
     }
 
     private boolean isWithinEchoGraceWindow() {
-        return speaking && ttsStartedAtMs > 0 && SystemClock.elapsedRealtime() - ttsStartedAtMs < 350L;
+        return speaking && ttsStartedAtMs > 0 && SystemClock.elapsedRealtime() - ttsStartedAtMs < 650L;
     }
 
     private boolean isWithinEchoSuppressionWindow() {
@@ -431,7 +465,7 @@ public final class WakeWordService extends Service {
     private void requestAudioFocus() {
         if (audioManager == null || hasAudioFocus) return;
         AudioAttributes attrs = new AudioAttributes.Builder()
-                .setUsage(AudioAttributes.USAGE_ASSISTANT)
+                .setUsage(AudioAttributes.USAGE_MEDIA)
                 .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
                 .build();
         focusRequest = new AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK)
@@ -452,6 +486,9 @@ public final class WakeWordService extends Service {
     private void speak(String value) {
         String cleaned = VoiceClarity.cleanForSpeech(value);
         if (cleaned.isEmpty()) return;
+        if (isMediaVolumeMuted()) {
+            emitVoiceState("tts_muted");
+        }
         if (ElevenLabsPlayer.canAttempt(ttsSessionToken)) {
             ttsStartedAtMs = SystemClock.elapsedRealtime();
             ElevenLabsPlayer.speak(this, cleaned, ttsSessionToken, new ElevenLabsPlayer.Listener() {
@@ -510,11 +547,28 @@ public final class WakeWordService extends Service {
         finalUtteranceId = batch + (nonEmpty.size() - 1);
         ttsStartedAtMs = SystemClock.elapsedRealtime();
         speaking = true;
+        boolean anyQueued = false;
         for (int i = 0; i < nonEmpty.size(); i++) {
             int queueMode = i == 0 ? TextToSpeech.QUEUE_FLUSH : TextToSpeech.QUEUE_ADD;
-            tts.speak(nonEmpty.get(i), queueMode, null, batch + i);
-            if (i < nonEmpty.size() - 1) {
-                tts.playSilentUtterance(140L, TextToSpeech.QUEUE_ADD, batch + "p" + i);
+            int res = tts.speak(nonEmpty.get(i), queueMode, null, batch + i);
+            if (res == TextToSpeech.SUCCESS) {
+                anyQueued = true;
+                if (i < nonEmpty.size() - 1) {
+                    tts.playSilentUtterance(140L, TextToSpeech.QUEUE_ADD, batch + "p" + i);
+                }
+            }
+        }
+        if (!anyQueued) {
+            // Retry once with universal Locale.US if the active locale/voice rejected speech output.
+            tts.setLanguage(Locale.US);
+            int retryRes = tts.speak(cleaned, TextToSpeech.QUEUE_FLUSH, null, batch + "retry");
+            if (retryRes != TextToSpeech.SUCCESS) {
+                finalUtteranceId = null;
+                speaking = false;
+                abandonAudioFocus();
+                emitVoiceState("tts_error");
+            } else {
+                finalUtteranceId = batch + "retry";
             }
         }
     }

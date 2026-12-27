@@ -188,7 +188,8 @@ final class VoiceClarity {
         if (savedVoiceName != null && !savedVoiceName.isEmpty() && !"auto".equalsIgnoreCase(savedVoiceName)) {
             for (Voice v : voices) {
                 if (v != null && savedVoiceName.equals(v.getName()) && v.getLocale() != null
-                        && v.getLocale().getLanguage().toLowerCase(Locale.ROOT).equals(targetLang)) {
+                        && v.getLocale().getLanguage().toLowerCase(Locale.ROOT).equals(targetLang)
+                        && !isVoiceNotInstalled(v)) {
                     return v;
                 }
             }
@@ -198,6 +199,7 @@ final class VoiceClarity {
         int bestScore = Integer.MIN_VALUE;
         for (Voice v : voices) {
             if (v == null || v.getLocale() == null) continue;
+            if (isVoiceNotInstalled(v)) continue;
             String vLang = v.getLocale().getLanguage().toLowerCase(Locale.ROOT);
             if (!vLang.equals(targetLang)) continue;
             String vCountry = v.getLocale().getCountry().toLowerCase(Locale.ROOT);
@@ -206,7 +208,8 @@ final class VoiceClarity {
             if (!targetCountry.isEmpty() && vCountry.equals(targetCountry)) score += 120;
             else if ("in".equals(vCountry)) score += 60;
 
-            if (!v.isNetworkConnectionRequired()) score += 50;
+            if (!v.isNetworkConnectionRequired()) score += 80;
+            else score -= 40;
             score += Math.min(400, Math.max(0, v.getQuality())) / 10;
             if (v.getLatency() <= Voice.LATENCY_LOW) score += 20;
 
@@ -224,6 +227,16 @@ final class VoiceClarity {
             }
         }
         return best;
+    }
+
+    static boolean isVoiceNotInstalled(Voice voice) {
+        if (voice == null) return true;
+        try {
+            Set<String> features = voice.getFeatures();
+            return features != null && features.contains(TextToSpeech.Engine.KEY_FEATURE_NOT_INSTALLED);
+        } catch (RuntimeException ignored) {
+            return false;
+        }
     }
 
     static String listAvailableVoicesJson(TextToSpeech tts) {

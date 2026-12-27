@@ -249,6 +249,15 @@ function createScheduler({ store, executeTask, now = () => Date.now() }) {
           if (s.kind === 'once') s.status = 'failed';
         }
       }
+      runRecord.receipt = {
+        runId: runRecord.id,
+        scheduleId: runRecord.scheduleId,
+        idempotencyKey: runRecord.idempotencyKey,
+        status: runRecord.status,
+        startedAt: runRecord.startedAt,
+        completedAt: runRecord.finishedAt,
+        evidenceRef: runRecord.taskId ? `task:${runRecord.taskId}` : `schedule_run:${runRecord.id}`,
+      };
       await store.saveScheduleRun?.(runRecord);
       await store.saveSchedule(s);
       results.push({ schedule: s, run: runRecord });

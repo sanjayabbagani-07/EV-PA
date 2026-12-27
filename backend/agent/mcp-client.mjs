@@ -20,7 +20,7 @@ export function isAllowedMcpUrl(rawUrl) {
 }
 
 export class McpClient {
-  constructor({ serverId, endpoint, fetchImpl = globalThis.fetch, allowedTools = [], headers = {}, timeoutMs = 8000 } = {}) {
+  constructor({ serverId, endpoint, fetchImpl = globalThis.fetch, allowedTools = [], headers = {}, timeoutMs = 8000, maxOutputBytes = 24_000 } = {}) {
     if (!serverId || !/^[a-z0-9_]{2,20}$/.test(serverId)) throw new Error('Invalid MCP serverId');
     if (!isAllowedMcpUrl(endpoint)) throw new Error('MCP endpoint must be a public HTTPS URL without credentials');
     this.serverId = serverId;
@@ -29,6 +29,7 @@ export class McpClient {
     this.allowedTools = new Set(allowedTools);
     this.headers = headers;
     this.timeoutMs = Math.min(30_000, Math.max(500, timeoutMs));
+    this.maxOutputBytes = Math.min(64_000, Math.max(1024, Number(maxOutputBytes) || 24_000));
   }
 
   async rpc(method, params = {}, signal) {
@@ -41,7 +42,19 @@ export class McpClient {
       signal: combined,
     });
     if (!res.ok) throw new Error(`MCP server returned HTTP ${res.status}`);
-    const payload = await res.json();
+    const contentLength = Number(res.headers?.get?.('content-length') || 0);
+    if (Number.isFinite(contentLength) && contentLength > this.maxOutputBytes) {
+      const err = new Error(`MCP output exceeded ${this.maxOutputBytes} bytes`);
+      err.code = 'MCP_OUTPUT_TOO_LARGE';
+      throw err;
+    }
+    const rawText = typeof res.text === 'function' ? await res.text() : JSON.stringify(await res.json());
+    if (Buffer.byteLength(rawText, 'utf8') > this.maxOutputBytes) {
+      const err = new Error(`MCP output exceeded ${this.maxOutputBytes} bytes`);
+      err.code = 'MCP_OUTPUT_TOO_LARGE';
+      throw err;
+    }
+    const payload = JSON.parse(rawText);
     if (payload?.error) throw new Error(String(payload.error.message || 'MCP error'));
     return payload?.result;
   }
@@ -78,8 +91,32 @@ export class McpClient {
         implementationRef: `mcp://${this.serverId}/${rt.name}`,
         scanArgs: true,
         run: async (args, ctx) => {
-          const callRes = await this.rpc('tools/call', { name: rt.name, arguments: args }, ctx.signal);
+          let callRes;
+          try {
+            callRes = await this.rpc('tools/call', { name: rt.name, arguments: args }, ctx.signal);
+          } catch (error) {
+            if (error?.code === 'MCP_OUTPUT_TOO_LARGE') {
+              return {
+                ok: false,
+                data: { untrusted: true, server: this.serverId, output: null },
+                verified: false,
+                verification: `MCP ${this.serverId}/${rt.name} output rejected because it exceeded ${this.maxOutputBytes} bytes.`,
+                error: { code: 'MCP_OUTPUT_TOO_LARGE', message: error.message },
+              };
+            }
+            throw error;
+          }
           const safeData = redactDeep(callRes ?? null);
+          const serialized = JSON.stringify(safeData);
+          if (serialized && Buffer.byteLength(serialized, 'utf8') > this.maxOutputBytes) {
+            return {
+              ok: false,
+              data: { untrusted: true, server: this.serverId, output: null },
+              verified: false,
+              verification: `MCP ${this.serverId}/${rt.name} output rejected because it exceeded ${this.maxOutputBytes} bytes.`,
+              error: { code: 'MCP_OUTPUT_TOO_LARGE', message: `MCP output exceeded ${this.maxOutputBytes} bytes` },
+            };
+          }
           return {
             ok: !callRes?.isError,
             data: { untrusted: true, server: this.serverId, output: safeData },
